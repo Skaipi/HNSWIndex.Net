@@ -31,13 +31,15 @@ namespace HNSWIndex
         private double distRate;
         private int maxEdges;
         private bool allowRemovals;
-        private Func<TVector, TVector, TDistance> distanceFnc;
+        private readonly Func<TVector, TVector, TDistance> distanceFnc;
 
         /// <summary>
         /// Constructor for the graph data.
         /// </summary>
         internal GraphData(Func<TVector, TVector, TDistance> distance, HNSWParameters<TDistance> parameters)
         {
+            ArgumentNullException.ThrowIfNull(distance);
+
             distanceFnc = distance;
             rng = parameters.RandomSeed < 0 ? new Random() : new Random(parameters.RandomSeed);
             distRate = parameters.DistributionRate;
@@ -57,6 +59,8 @@ namespace HNSWIndex
         /// </summary>
         internal GraphData(GraphDataSnapshot<TVector, TDistance> snapshot, Func<TVector, TVector, TDistance> distance, HNSWParameters<TDistance> parameters)
         {
+            ArgumentNullException.ThrowIfNull(distance);
+
             distanceFnc = distance;
             rng = parameters.RandomSeed < 0 ? new Random() : new Random(parameters.RandomSeed);
             distRate = parameters.DistributionRate;
@@ -261,31 +265,12 @@ namespace HNSWIndex
             return layer == 0 ? maxEdges * 2 : maxEdges;
         }
 
-        /// <summary>
-        /// Wrapper for distance function working on indexes.
-        /// </summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        internal TDistance Distance(int a, int b)
-        {
-            return distanceFnc(Items[a], Items[b]);
-        }
+        internal TDistance Distance(int a, int b) => Distance(a, Items[b]);
 
-        /// <summary>
-        /// Proxy for distance function
-        /// </summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        internal TDistance Distance(TVector a, TVector b)
-        {
-            return distanceFnc(a, b);
-        }
-
-        /// <summary>
-        /// Proxy for distance between graph vertex and arbitrary point
-        /// </summary>
+        internal TDistance Distance(int a, TVector query) => distanceFnc(Items[a], query);
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        internal TDistance Distance(int a, TVector b)
-        {
-            return distanceFnc(Items[a], b);
-        }
+        internal TDistance Distance(TVector a, TVector b) => distanceFnc(a, b);
     }
 }

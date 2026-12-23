@@ -1,4 +1,5 @@
-﻿using System.Runtime.CompilerServices;
+using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
 using System.Runtime.Intrinsics.X86;
 using System.Runtime.Intrinsics;
 
@@ -6,19 +7,27 @@ namespace HNSWIndex.Metrics
 {
     public class CosineMetric
     {
-        // NOTE: We assume a and b have the same dimension
-        public static unsafe float Compute(float[] a, float[] b)
-        {
-            int i = 0;
-            int length = a.Length;
-            float dotScalar = 0f;
-            float normAScalar = 0f;
-            float normBScalar = 0f;
 
-            fixed (float* pa = a, pb = b)
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static float Compute(float[] a, float[] b) => Compute(a.AsSpan(), b.AsSpan());
+
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static float Compute(ReadOnlyMemory<float> a, ReadOnlyMemory<float> b) => Compute(a.Span, b.Span);
+
+        /// <summary>Compute cosine distance without copying inputs.</summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static unsafe float Compute(ReadOnlySpan<float> a, ReadOnlySpan<float> b)
+        {
+            if (a.Length != b.Length) throw new ArgumentException("Vectors must have the same dimension.", nameof(b));
+
+            int length = a.Length;
+            fixed (float* pa = &MemoryMarshal.GetReference(a), pb = &MemoryMarshal.GetReference(b))
             {
-                float* ptrA = pa;
-                float* ptrB = pb;
+                int i = 0;
+                float dotScalar = 0f;
+                float normAScalar = 0f;
+                float normBScalar = 0f;
 
                 if (Avx.IsSupported)
                 {
@@ -83,23 +92,33 @@ namespace HNSWIndex.Metrics
                     normAScalar += va * va;
                     normBScalar += vb * vb;
                 }
-            }
 
-            float denom = (float)(Math.Sqrt(normAScalar) * Math.Sqrt(normBScalar));
-            if (denom < 1e-30f)
-                return 1f;
-            return 1f - dotScalar / denom;
+
+                float denom = (float)(Math.Sqrt(normAScalar) * Math.Sqrt(normBScalar));
+                if (denom < 1e-30f)
+                    return 1f;
+                return 1f - dotScalar / denom;
+            }
         }
 
-        // NOTE: We assume a and b have the same dimension and are both normalized
-        public static unsafe float UnitCompute(float[] a, float[] b)
-        {
-            int i = 0;
-            int length = a.Length;
-            float dotScalar = 0f;
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static float UnitCompute(float[] a, float[] b) => UnitCompute(a.AsSpan(), b.AsSpan());
 
-            fixed (float* pa = a, pb = b)
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static float UnitCompute(ReadOnlyMemory<float> a, ReadOnlyMemory<float> b) => UnitCompute(a.Span, b.Span);
+
+        /// <summary>Compute cosine distance between unit vectors without copying inputs.</summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static unsafe float UnitCompute(ReadOnlySpan<float> a, ReadOnlySpan<float> b)
+        {
+            if (a.Length != b.Length)
+                throw new ArgumentException("Vectors must have the same dimension.", nameof(b));
+            int length = a.Length;
+            fixed (float* pa = &MemoryMarshal.GetReference(a), pb = &MemoryMarshal.GetReference(b))
             {
+                int i = 0;
+                float dotScalar = 0f;
+
                 if (Avx.IsSupported)
                 {
                     Vector256<float> dotAcc = Vector256<float>.Zero;
@@ -136,9 +155,9 @@ namespace HNSWIndex.Metrics
                 {
                     dotScalar += pa[i] * pb[i];
                 }
+
+                return 1f - dotScalar;
             }
-;
-            return 1f - dotScalar;
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]

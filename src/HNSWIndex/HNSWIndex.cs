@@ -15,6 +15,8 @@ namespace HNSWIndex
 
         private readonly GraphNavigator<TVector, TDistance> navigator;
 
+        private readonly OperationGuard operationGuard = new();
+
 
         /// <summary>
         /// Construct KNN search graph with arbitrary distance function
@@ -56,6 +58,8 @@ namespace HNSWIndex
         /// </summary>
         public int Add(TVector item)
         {
+            using var guard = operationGuard.Enter(OperationKind.Add);
+
             var itemId = data.AddItem(item);
             if (itemId == -1) throw new ArgumentException($"Index allocation for HNSW item failed");
 
@@ -87,6 +91,8 @@ namespace HNSWIndex
         {
             if (parameters.AllowRemovals == false)
                 throw new InvalidOperationException("Removals are disabled in this index instance.");
+
+            using var guard = operationGuard.Enter(OperationKind.Delete);
             var item = data.Nodes[itemIndex];
             connector.RemoveNodeConnections(item);
         }
@@ -108,6 +114,7 @@ namespace HNSWIndex
         /// </summary>
         public void ReleaseItem(int itemIndex)
         {
+            using var guard = operationGuard.Enter(OperationKind.Release);
             data.ReleaseItem(itemIndex);
         }
 
@@ -131,6 +138,7 @@ namespace HNSWIndex
         {
             if (data.Count <= 0 || k < 1) return new List<KNNResult<TVector, TDistance>>();
 
+            using var guard = operationGuard.Enter(OperationKind.Search);
             Func<int, bool> indexFilter = _ => true;
             if (filterFnc is not null)
                 indexFilter = (index) => filterFnc(data.Items[index]);
@@ -168,6 +176,7 @@ namespace HNSWIndex
         {
             if (data.Count <= 0) return new List<KNNResult<TVector, TDistance>>();
 
+            using var guard = operationGuard.Enter(OperationKind.Search);
             Func<int, bool> indexFilter = _ => true;
             if (filterFnc is not null)
                 indexFilter = (index) => filterFnc(data.Items[index]);
@@ -198,6 +207,7 @@ namespace HNSWIndex
             // TODO: Add checks for invalid max and min layer
             if (data.Count <= 0 || k < 1) return [];
 
+            using var guard = operationGuard.Enter(OperationKind.Search);
             var ep = data.EntryPoint.MaxLayer >= maxLayer ? navigator.FindEntryPointQuery(maxLayer, query) : data.EntryPoint;
             var result = new List<KNNResult<TVector, TDistance>>[Math.Min(ep.MaxLayer, maxLayer) + 1];
             for (int layer = Math.Min(ep.MaxLayer, maxLayer); layer >= minLayer; layer--)

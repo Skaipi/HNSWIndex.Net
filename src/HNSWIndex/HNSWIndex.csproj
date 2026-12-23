@@ -1,7 +1,7 @@
 ﻿<Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
-    <TargetFrameworks>net8.0;net9.0;net10.0</TargetFrameworks>
+    <TargetFrameworks>net9.0;net10.0</TargetFrameworks>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <Platforms>AnyCPU;x86;x64</Platforms>
@@ -10,6 +10,10 @@
     <GeneratePackageOnBuild>True</GeneratePackageOnBuild>
     <Optimize>true</Optimize>
     <CheckForOverflowUnderflow>false</CheckForOverflowUnderflow>
+    <!-- SharpBind discovers exports by loading this assembly and its dependencies. -->
+    <CopyLocalLockFileAssemblies>true</CopyLocalLockFileAssemblies>
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
+    <NoWarn>$(NoWarn);CS1591</NoWarn>
     <PackageId>HNSWIndex</PackageId>
     <Title>HNSWIndex</Title>
     <Version>1.6.0</Version>
@@ -35,6 +39,10 @@
 
   <ItemGroup>
     <PackageReference Include="protobuf-net" Version="3.2.52" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\..\SharpBind\src\SharpBind\SharpBind.csproj" />
   </ItemGroup>
 
 </Project>
