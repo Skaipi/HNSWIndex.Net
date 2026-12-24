@@ -1,6 +1,4 @@
-dotnet publish bindings/HNSWIndex.Native -c Release -r $(python - <<'PY'
-import platform, sys
-sysname=platform.system(); arch=platform.machine().lower()
-print({"Windows":"win-x64","Linux":"linux-x64","Darwin":"osx-arm64" if arch in ("arm64","aarch64") else "osx-x64"}[sysname])
-PY
-)
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")"
+dotnet msbuild bindings/native/HNSWIndexNative.csproj -restore -t:SharpBindPackage -p:Configuration=Release "$@"
