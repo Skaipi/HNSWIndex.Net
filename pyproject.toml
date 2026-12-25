@@ -1,23 +1,17 @@
-[build-system]
-requires = ["setuptools>=70", "wheel"]
-build-backend = "setuptools.build_meta"
-
 [project]
 name = "hnswindex"
 version = "1.6.0"
 description = "HNSWIndex.Net python module"
 readme = "README.md"
-requires-python = ">=3.9"
-license = { text = "MIT" }
+license = "MIT"
 authors = [{ name = "Mateusz Skarupski (Skaipi)" }]
-dependencies = ["numpy>=1.22"]
+requires-python = ">=3.11"
+dependencies = ["numpy>=1.26"]
 
-[tool.setuptools]
-package-dir = { "hnswindex" = "bindings" }
-packages = ["hnswindex"]
+[tool.hatch.build.targets.wheel]
+only-include = ["src"]
+sources = ["src"]
+exclude = ["**/__pycache__", "**/*.pyc"]
 
-[tool.setuptools.package-data]
-hnswindex = ["artifacts/native/**/*"]
-
-[tool.setuptools.exclude-package-data]
-hnswindex = ["*.pdb", "*.xml", "*.dbg"]
+[tool.sharpbind]
+module = "hnswindex"

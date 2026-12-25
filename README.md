@@ -81,18 +81,13 @@ pip install hnswindex
 import numpy as np
 from hnswindex import Index
 
-vectors = np.random.rand(2_000, 128)
+vectors = np.random.default_rng(42).random((2_000, 128), dtype=np.float32)
 
-# Create index (metric options: "sq_euclid", "cosine", "ucosine")
-index = Index(dim=128, metric="sq_euclid")
-index.set_collection_size(2_000)
-
-# Batch add data
-ids = index.add(vectors)
-
-# Batch query data
-# Note: distances are squared Euclidean when metric="sq_euclid".
-ids, distances = index.knn_query(vectors, k=1)
+with Index(size=2_000, metric="sq_euclid") as index:
+    ids = index.add(vectors)
+    neighbors, squared_distances = index.knn_query(vectors, k=1)
+    index.remove(ids[:100])
 ```
+
 # License
 This software is licensed under the [MIT](LICENSE.TXT) license

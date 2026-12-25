@@ -1,0 +1,28 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <PublishAot>true</PublishAot>
+    <RuntimeIdentifier Condition="'$(RuntimeIdentifier)' == ''">$(NETCoreSdkRuntimeIdentifier)</RuntimeIdentifier>
+    <SelfContained>true</SelfContained>
+    <SharpBindInputProject>../managed/HNSWIndex.Python.csproj</SharpBindInputProject>
+    <SharpBindPythonProject>$(MSBuildProjectDirectory)/obj/python</SharpBindPythonProject>
+    <SharpBindWheelOutput>$(MSBuildProjectDirectory)/../dist</SharpBindWheelOutput>
+    <SharpBindStrictDocumentation>true</SharpBindStrictDocumentation>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="SharpBind" Version="[0.2.0]" />
+    <ProjectReference Include="$(SharpBindInputProject)" />
+  </ItemGroup>
+
+  <!-- SharpBind looks for src/<module> next to pyproject.toml and Hatchling
+       requires the README inside that same project. Keep the release metadata
+       at the repository root and assemble the inputs only when packaging. -->
+  <Target Name="PreparePythonPackage" BeforeTargets="SharpBindPackage">
+    <ItemGroup>
+      <PythonSource Include="../src/**/*" Exclude="../src/**/__pycache__/**;../src/**/*.pyc" />
+    </ItemGroup>
+    <RemoveDir Directories="$(MSBuildProjectDirectory)/obj/python/src" />
+    <Copy SourceFiles="../../pyproject.toml;../../README.md" DestinationFolder="$(SharpBindPythonProject)" />
+    <Copy SourceFiles="@(PythonSource)" DestinationFolder="$(SharpBindPythonProject)/src/%(RecursiveDir)" />
+  </Target>
+</Project>
