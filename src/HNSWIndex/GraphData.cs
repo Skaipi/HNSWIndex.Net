@@ -152,6 +152,7 @@ namespace HNSWIndex
         {
             if ((uint)itemId >= (uint)Length)
                 throw new ArgumentOutOfRangeException(nameof(itemId), "Item ID is outside index bounds.");
+
             var node = Nodes[itemId];
             if (node == null) return;
             if (!node.IsRemoved)
@@ -169,8 +170,7 @@ namespace HNSWIndex
             nodesOnLayer[layer]++;
         }
 
-        // Called once under the node write lock. Once marked, the node cannot
-        // be chosen by a later replacement, even in a disjoint neighborhood.
+        // Called once under the node write lock.
         internal void MarkRemoving(Node node)
         {
             lock (entryPointLock)
@@ -183,7 +183,6 @@ namespace HNSWIndex
         }
 
         /// <summary>
-        /// Look for a neighbor on this layer that also reaches the highest live layer.
         /// Requires the entry-point and neighborhood locks.
         /// </summary>
         internal bool TryReplaceEntryPoint(int layer)
@@ -219,8 +218,6 @@ namespace HNSWIndex
         /// </summary>
         internal void ForceReplaceEntryPoint()
         {
-            // Only the last-resort path needs a full snapshot. Membership can shrink
-            // while we scan it, and removal starts before an ID leaves the active set.
             foreach (int id in activeNodes.Snapshot())
             {
                 var candidate = Nodes[id];
