@@ -1,4 +1,5 @@
 using System.Numerics;
+using System.Runtime.InteropServices;
 
 namespace HNSWIndex
 {
@@ -40,7 +41,7 @@ namespace HNSWIndex
         {
             var bestPeer = data.EntryPoint;
             for (int layer = bestPeer.MaxLayer; layer > dstLayer; layer--)
-                bestPeer = FindEntryAtLayer(layer, bestPeer, query, filterFnc);
+                bestPeer = FindEntryAtLayerQuery(layer, bestPeer, query, filterFnc);
             return bestPeer;
         }
 
@@ -136,7 +137,7 @@ namespace HNSWIndex
             }
 
             candidates.Push(entry);
-            var visitedList = pool.GetFreeVisitedList();
+            using var visitedList = pool.GetFreeVisitedList();
             visitedList.Add(entryPointId);
 
             // run bfs
@@ -183,8 +184,6 @@ namespace HNSWIndex
                 }
             }
 
-            pool.ReleaseVisitedList(visitedList);
-
             return topCandidates.ToArray();
         }
 
@@ -207,7 +206,7 @@ namespace HNSWIndex
             }
 
             candidates.Push(entry);
-            var visitedList = pool.GetFreeVisitedList();
+            using var visitedList = pool.GetFreeVisitedList();
             visitedList.Add(entryPointId);
 
             // run bfs
@@ -250,8 +249,6 @@ namespace HNSWIndex
                 }
             }
 
-            pool.ReleaseVisitedList(visitedList);
-
             return topCandidates.AsSpan();
         }
 
@@ -259,69 +256,44 @@ namespace HNSWIndex
         /// Range based search for neighbors to queryPoint at given layer.
         /// Use in stateless search as it lacks locking and is not protected against concurrent modifications.
         /// </summary>
-        internal Span<NodeDistance<TDistance>> SearchLayerRange(int entryPointId, int layer, TDistance range, TVector queryPoint, Func<int, bool>? filterFnc = null)
+        internal Span<NodeDistance<TDistance>> SearchLayerRange(int entryPointId, int layer, TDistance range, TVector queryPoint, int breadth, Func<int, bool>? filterFnc = null)
         {
             filterFnc ??= noFilter;
-            var topCandidates = new BinaryHeap<NodeDistance<TDistance>, DistanceComparer<TDistance>>(data.MaxEdges(layer), fartherFirst);
+            // Maintain a bounded nearest-neighbor search independently of the radius
+            // and filter. Out-of-range nodes can be the only route into the radius.
+            var topCandidates = new BinaryHeap<NodeDistance<TDistance>, DistanceComparer<TDistance>>(breadth, fartherFirst);
             var candidates = new BinaryHeap<NodeDistance<TDistance>, ReverseDistanceComparer<TDistance>>(data.MaxEdges(layer) * 2, closerFirst);
+            var matches = new List<NodeDistance<TDistance>>();
 
             var entry = new NodeDistance<TDistance>(entryPointId, data.Distance(entryPointId, queryPoint));
-            var farthestResultDist = TDistance.MaxValue;
-
-            if (filterFnc(entryPointId) && entry.Dist <= range)
-            {
-                topCandidates.Push(entry);
-                farthestResultDist = entry.Dist;
-            }
-
+            topCandidates.Push(entry);
             candidates.Push(entry);
-            var visitedList = pool.GetFreeVisitedList();
+            using var visitedList = pool.GetFreeVisitedList();
             visitedList.Add(entryPointId);
 
-            // run bfs
             while (candidates.Count > 0)
             {
-                // get next candidate to check and expand
-                var closestCandidate = candidates.Peek();
-                if (closestCandidate.Dist > farthestResultDist && closestCandidate.Dist > range)
-                {
+                var current = candidates.Pop();
+                if (current.Dist > range && topCandidates.Count >= breadth && current.Dist > topCandidates.Peek().Dist)
                     break;
-                }
-                candidates.Pop(); // Delay heap reordering in case of early break 
+                if (current.Dist <= range && filterFnc(current.Id)) matches.Add(current);
 
-                var neighborsIds = data.Nodes[closestCandidate.Id].OutEdges[layer].AsSpan();
-
-                for (int i = 0; i < neighborsIds.Length; ++i)
+                foreach (int id in data.Nodes[current.Id].OutEdges[layer].AsSpan())
                 {
-                    int neighborId = neighborsIds[i];
-                    if (visitedList.Contains(neighborId)) continue;
-
-                    var neighborDistance = data.Distance(neighborId, queryPoint);
-
-                    // enqueue perspective neighbors to expansion list
-                    if (neighborDistance <= range)
+                    if (visitedList.Contains(id)) continue;
+                    visitedList.Add(id);
+                    var neighbor = new NodeDistance<TDistance>(id, data.Distance(id, queryPoint));
+                    if (topCandidates.Count < breadth || neighbor.Dist < topCandidates.Peek().Dist)
                     {
-                        var selectedCandidate = new NodeDistance<TDistance>(neighborId, neighborDistance);
-                        candidates.Push(selectedCandidate);
-
-                        if (filterFnc(selectedCandidate.Id))
-                            topCandidates.Push(selectedCandidate);
-
-                        if (topCandidates.Peek().Dist > range)
-                            topCandidates.Pop();
-
-                        if (topCandidates.Count > 0)
-                            farthestResultDist = topCandidates.Peek().Dist;
+                        if (topCandidates.Count == breadth) topCandidates.Pop();
+                        topCandidates.Push(neighbor);
                     }
-
-                    // update visited list
-                    visitedList.Add(neighborId);
+                    else if (neighbor.Dist > range) continue;
+                    candidates.Push(neighbor);
                 }
             }
 
-            pool.ReleaseVisitedList(visitedList);
-
-            return topCandidates.AsSpan();
+            return CollectionsMarshal.AsSpan(matches);
         }
 
         /// <summary>
@@ -332,7 +304,7 @@ namespace HNSWIndex
         {
             if (data.Count == 0) return [];
 
-            var activeIds = data.ActiveIdsSnapshot();
+            var activeIds = data.ActiveIds;
             if (activeIds.Length == 0) return [];
 
             int topLayer = data.GetTopLayer();

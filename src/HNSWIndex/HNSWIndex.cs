@@ -3,6 +3,11 @@ using ProtoBuf;
 
 namespace HNSWIndex
 {
+    /// <summary>Approximate nearest-neighbor index using a caller-supplied distance function.</summary>
+    /// <remarks>
+    /// The distance function must not throw. Validate inputs before adding them.
+    /// An exception during insertion or removal can leave the graph partially updated.
+    /// </remarks>
     public class HNSWIndex<TVector, TDistance> where TDistance : struct, INumber<TDistance>, IMinMaxValue<TDistance>
     {
         private readonly HNSWParameters<TDistance> parameters;
@@ -23,12 +28,11 @@ namespace HNSWIndex
         /// </summary>
         public HNSWIndex(Func<TVector, TVector, TDistance> distFnc, HNSWParameters<TDistance>? hnswParameters = null)
         {
-            hnswParameters ??= new HNSWParameters<TDistance>();
-            parameters = hnswParameters;
+            parameters = hnswParameters?.ValidatedCopy() ?? new HNSWParameters<TDistance>();
 
-            data = new GraphData<TVector, TDistance>(distFnc, hnswParameters);
+            data = new GraphData<TVector, TDistance>(distFnc, parameters);
             navigator = new GraphNavigator<TVector, TDistance>(data);
-            connector = new GraphConnector<TVector, TDistance>(data, navigator, hnswParameters);
+            connector = new GraphConnector<TVector, TDistance>(data, navigator, parameters);
 
             data.Reallocated += OnDataResized;
         }
@@ -44,8 +48,8 @@ namespace HNSWIndex
             if (snapshot.DataSnapshot is null)
                 throw new ArgumentNullException(nameof(snapshot.DataSnapshot), "Data cannot be null during deserialization.");
 
-            parameters = snapshot.Parameters;
-            data = new GraphData<TVector, TDistance>(snapshot.DataSnapshot, distFnc, snapshot.Parameters);
+            parameters = snapshot.Parameters.ValidatedCopy();
+            data = new GraphData<TVector, TDistance>(distFnc, parameters, snapshot.DataSnapshot);
 
             navigator = new GraphNavigator<TVector, TDistance>(data);
             connector = new GraphConnector<TVector, TDistance>(data, navigator, parameters);
@@ -60,14 +64,9 @@ namespace HNSWIndex
         {
             using var guard = operationGuard.Enter(OperationKind.Add);
 
-            var itemId = data.AddItem(item);
-            if (itemId == -1) throw new ArgumentException($"Index allocation for HNSW item failed");
-
-            lock (data.Nodes[itemId].OutEdgesLock)
-            {
-                connector.ConnectNewNode(itemId);
-            }
-            return itemId;
+            var node = data.AddItem(item);
+            lock (node.OutEdgesLock) connector.ConnectNewNode(node);
+            return node.Id;
         }
 
         /// <summary>
@@ -86,6 +85,7 @@ namespace HNSWIndex
         /// <summary>
         /// Remove item with given index from graph structure.
         /// Item has to be released separately to allow garbage collection.
+        /// A repeated removal before slot reuse has no effect.
         /// </summary>
         public void Remove(int itemIndex)
         {
@@ -93,8 +93,9 @@ namespace HNSWIndex
                 throw new InvalidOperationException("Removals are disabled in this index instance.");
 
             using var guard = operationGuard.Enter(OperationKind.Delete);
-            var item = data.Nodes[itemIndex];
-            connector.RemoveNodeConnections(item);
+            if ((uint)itemIndex >= (uint)data.Length)
+                throw new ArgumentOutOfRangeException(nameof(itemIndex), "Item ID is outside index bounds.");
+            if (data.Nodes[itemIndex] is { } item) connector.RemoveNodeConnections(item);
         }
 
         /// <summary>
@@ -120,14 +121,9 @@ namespace HNSWIndex
         private void ReleaseItem(int itemIndex, Action<TVector>? onRelease)
         {
             using var guard = operationGuard.Enter(OperationKind.Release);
-            var item = data.Items[itemIndex];
-            data.ReleaseItem(itemIndex);
-            onRelease?.Invoke(item);
+            data.ReleaseItem(itemIndex, onRelease);
         }
 
-        /// <summary>
-        /// Allow garbage collection of item.
-        /// </summary>
         public void ReleaseItems(List<int> indexes)
         {
             Parallel.For(0, indexes.Count, (i) =>
@@ -136,9 +132,6 @@ namespace HNSWIndex
             });
         }
 
-        /// <summary>
-        /// Release removed items and optionally release their external storage on each worker.
-        /// </summary>
         public void ReleaseItems(ReadOnlySpan<int> indexes, Action<TVector>? onRelease = null)
         {
             ForEachIndex(indexes, id => ReleaseItem(id, onRelease));
@@ -168,15 +161,10 @@ namespace HNSWIndex
             if (filterFnc is not null)
                 indexFilter = (index) => filterFnc(data.Items[index]);
 
-            var neighborsAmount = Math.Max(parameters.MinNN, k);
+            var neighborsAmount = Math.Min(data.Count, Math.Max(parameters.MinNN, k));
             var ep = navigator.FindEntryPointQuery(layer, query);
-            var topCandidates = navigator.SearchLayerQuery(ep.Id, layer, neighborsAmount, query, indexFilter).ToArray();
-
-            if (k < neighborsAmount)
-            {
-                return topCandidates.OrderBy(c => c.Dist).Take(k).ToList().ConvertAll(CandidateToResult);
-            }
-            return topCandidates.OrderBy(c => c.Dist).ToList().ConvertAll(CandidateToResult);
+            var candidates = navigator.SearchLayerQuery(ep.Id, layer, neighborsAmount, query, indexFilter);
+            return SortedResults(candidates, k);
         }
 
         /// <summary>
@@ -193,7 +181,7 @@ namespace HNSWIndex
         }
 
         /// <summary>
-        /// Get all neighbors of query point which are within range distance.
+        /// Find approximate neighbors within the inclusive distance threshold.
         /// Optionally provide filter function to ignore certain labels.
         /// Layer parameters indicates at which layer search should be performed (0 - base layer)
         /// </summary>
@@ -207,8 +195,9 @@ namespace HNSWIndex
                 indexFilter = (index) => filterFnc(data.Items[index]);
 
             var ep = navigator.FindEntryPointQuery(layer, query);
-            var topCandidates = navigator.SearchLayerRange(ep.Id, layer, range, query, indexFilter).ToArray();
-            return topCandidates.OrderBy(c => c.Dist).ToList().ConvertAll(CandidateToResult);
+            int breadth = Math.Clamp(parameters.MinNN, 1, data.Count);
+            var candidates = navigator.SearchLayerRange(ep.Id, layer, range, query, breadth, indexFilter);
+            return SortedResults(candidates, candidates.Length);
         }
 
         /// <summary>
@@ -267,6 +256,7 @@ namespace HNSWIndex
         /// </summary>
         public void Serialize(string filePath)
         {
+            using var guard = operationGuard.Enter(OperationKind.Search);
             using (var file = File.Create(filePath))
             {
                 var snapshot = new HNSWIndexSnapshot<TVector, TDistance>(parameters, data);
@@ -306,6 +296,15 @@ namespace HNSWIndex
         /// Get the number of items in the graph structure.
         /// </summary>
         public int Count => data.Count;
+
+        private List<KNNResult<TVector, TDistance>> SortedResults(Span<NodeDistance<TDistance>> candidates, int limit)
+        {
+            candidates.Sort(new DistanceComparer<TDistance>());
+            int count = Math.Min(limit, candidates.Length);
+            var results = new List<KNNResult<TVector, TDistance>>(count);
+            for (int i = 0; i < count; i++) results.Add(CandidateToResult(candidates[i]));
+            return results;
+        }
 
         private KNNResult<TVector, TDistance> CandidateToResult(NodeDistance<TDistance> nodeDistance)
         {

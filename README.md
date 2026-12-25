@@ -23,7 +23,7 @@ Or inside your **.csproj**:
 ## Getting Started
 ### 1. Optionally configure parameters
 ```c#
-var parameters = new HNSWParameters
+var parameters = new HNSWParameters<float>
 { 
     RandomSeed = 123,
     DistributionRate = 1.0,

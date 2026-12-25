@@ -13,18 +13,19 @@ namespace HNSWIndex
     {
         internal event EventHandler<ReallocateEventArgs>? Reallocated;
 
-        internal object indexLock = new object();
+        private readonly object indexLock = new();
+        private readonly List<int> nodesOnLayer = new();
         internal Node[] Nodes { get; private set; }
         internal TVector[] Items { get; private set; }
         internal ConcurrentStack<int> RemovedIndexes { get; private set; }
         internal GraphRegionLocker GraphLocker;
         internal object entryPointLock = new object();
-        internal int EntryPointId = -1;
-        internal Node EntryPoint => Nodes[EntryPointId];
+        internal volatile int EntryPointId = -1;
+        internal Node EntryPoint => NodeAt(EntryPointId);
         internal int Capacity;
         internal int Length = 0;
         internal int Count => activeNodes.Count;
-        internal int[] ActiveIds => activeNodes.ActiveIds;
+        internal int[] ActiveIds => activeNodes.Snapshot();
         private ActiveSet activeNodes;
         private object rngLock = new object();
         private Random rng;
@@ -33,10 +34,13 @@ namespace HNSWIndex
         private bool allowRemovals;
         private readonly Func<TVector, TVector, TDistance> distanceFnc;
 
+        private Node NodeAt(int id) => Nodes[id];
+
         /// <summary>
         /// Constructor for the graph data.
         /// </summary>
-        internal GraphData(Func<TVector, TVector, TDistance> distance, HNSWParameters<TDistance> parameters)
+        internal GraphData(Func<TVector, TVector, TDistance> distance, HNSWParameters<TDistance> parameters,
+            GraphDataSnapshot<TVector, TDistance>? snapshot = null)
         {
             ArgumentNullException.ThrowIfNull(distance);
 
@@ -45,70 +49,89 @@ namespace HNSWIndex
             distRate = parameters.DistributionRate;
             maxEdges = parameters.MaxEdges;
             allowRemovals = parameters.AllowRemovals;
-            Capacity = parameters.CollectionSize;
+            Capacity = snapshot?.Capacity ?? parameters.CollectionSize;
 
             RemovedIndexes = new ConcurrentStack<int>();
-            Nodes = new Node[parameters.CollectionSize];
-            Items = new TVector[parameters.CollectionSize];
-            activeNodes = new ActiveSet(parameters.CollectionSize);
-            GraphLocker = new GraphRegionLocker(parameters.CollectionSize);
+            Nodes = new Node[Capacity];
+            Items = new TVector[Capacity];
+            activeNodes = new ActiveSet(Capacity);
+            GraphLocker = new GraphRegionLocker(Capacity);
+            if (snapshot != null) Restore(snapshot);
         }
 
         /// <summary>
-        /// Constructor for the graph data from serialization snapshot.
+        /// Restore live slots in active-set order and free slots in stack order.
         /// </summary>
-        internal GraphData(GraphDataSnapshot<TVector, TDistance> snapshot, Func<TVector, TVector, TDistance> distance, HNSWParameters<TDistance> parameters)
+        private void Restore(GraphDataSnapshot<TVector, TDistance> snapshot)
         {
-            ArgumentNullException.ThrowIfNull(distance);
+            var free = snapshot.RemovedIndexes;
+            Length = checked(snapshot.Nodes.Length + free.Length);
+            if (Length > Capacity || snapshot.Items.Length != snapshot.Nodes.Length || (!allowRemovals && free.Length > 0))
+                throw new InvalidDataException("Inconsistent graph sizes.");
 
-            distanceFnc = distance;
-            rng = parameters.RandomSeed < 0 ? new Random() : new Random(parameters.RandomSeed);
-            distRate = parameters.DistributionRate;
-            maxEdges = parameters.MaxEdges;
-            allowRemovals = parameters.AllowRemovals;
+            for (int i = 0; i < snapshot.Nodes.Length; i++)
+            {
+                var node = snapshot.Nodes[i];
+                int id = node.Id;
+                if ((uint)id >= (uint)Length || Nodes[id] != null || node.IsRemoved || node.OutEdges.Length == 0 ||
+                    (allowRemovals && node.InEdges.Length != node.OutEdges.Length))
+                    throw new InvalidDataException("Invalid graph node.");
+                Nodes[id] = node;
+                Items[id] = snapshot.Items[i].Values;
+                activeNodes.Add(id);
+                RecordLayer(node.MaxLayer);
+            }
 
-            Nodes = snapshot.ParsedNodes ?? new Node[parameters.CollectionSize];
-            Items = snapshot.ParsedItems ?? new TVector[parameters.CollectionSize];
-            activeNodes = new ActiveSet(snapshot.ActiveNodes ?? new int[0]);
-            GraphLocker = new GraphRegionLocker(snapshot.Capacity);
-            RemovedIndexes = snapshot.RemovedIndexes ?? new ConcurrentStack<int>();
             EntryPointId = snapshot.EntryPointId;
-            Capacity = snapshot.Capacity;
-            Length = snapshot.Length;
+            if (Count == 0 ? EntryPointId != -1 :
+                (uint)EntryPointId >= (uint)Length || Nodes[EntryPointId]?.MaxLayer != nodesOnLayer.Count - 1)
+                throw new InvalidDataException("Invalid graph entry point.");
+
+            if (free.Length == 0) return;
+            var seen = new HashSet<int>(free.Length);
+            for (int i = free.Length - 1; i >= 0; i--)
+            {
+                int id = free[i];
+                if ((uint)id >= (uint)Length || Nodes[id] != null || !seen.Add(id))
+                    throw new InvalidDataException("Invalid or duplicate free slot.");
+                RemovedIndexes.Push(id);
+            }
         }
 
         /// <summary>
-        /// Add new item to the graph.
+        /// Store the item and register its ID and layer before linking the node.
         /// </summary>
-        internal int AddItem(TVector item)
+        internal Node AddItem(TVector item)
         {
             var topLayer = GetRandomLayer();
-            if (topLayer < 0) return -1;
+            if (topLayer < 0) throw new ArgumentException("Cannot allocate the requested node layers.");
 
             var node = NewNode(topLayer);
             lock (indexLock)
             {
                 // Reused slots must be written to the same arrays that a resize publishes.
-                if (!allowRemovals || !RemovedIndexes.TryPop(out int slotId)) slotId = Length++;
-                if (Length > Capacity)
+                if (!allowRemovals || !RemovedIndexes.TryPop(out int slotId)) slotId = Length;
+                if (slotId == Capacity)
                 {
-                    Capacity *= 2;
+                    int newCapacity = Math.Max(1, checked(Capacity * 2));
                     var nodes = Nodes;
                     var items = Items;
-                    Array.Resize(ref nodes, Capacity);
-                    Array.Resize(ref items, Capacity);
+                    Array.Resize(ref nodes, newCapacity);
+                    Array.Resize(ref items, newCapacity);
                     Nodes = nodes;
                     Items = items;
-                    // Update other structures
-                    activeNodes.EnsureCapacity(Capacity);
-                    Reallocated?.Invoke(this, new ReallocateEventArgs(Capacity));
-                    GraphLocker.UpdateCapacity(Capacity);
+                    activeNodes.EnsureCapacity(newCapacity);
+                    Reallocated?.Invoke(this, new ReallocateEventArgs(newCapacity));
+                    GraphLocker.UpdateCapacity(newCapacity);
+                    Capacity = newCapacity;
                 }
+                if (slotId == Length) Length++;
                 node.Id = slotId;
                 Nodes[slotId] = node;
                 Items[slotId] = item;
                 activeNodes.Add(slotId);
-                return slotId;
+                RecordLayer(topLayer);
+                return node;
             }
         }
 
@@ -123,55 +146,71 @@ namespace HNSWIndex
         }
 
         /// <summary>
-        /// Remove references to unused node and allow garbage collection.
+        /// Release a removed item before its slot is reused.
         /// </summary>
-        internal void ReleaseItem(int itemId)
+        internal void ReleaseItem(int itemId, Action<TVector>? onRelease)
         {
-            if (activeNodes.Contains(itemId))
+            if ((uint)itemId >= (uint)Length)
+                throw new ArgumentOutOfRangeException(nameof(itemId), "Item ID is outside index bounds.");
+            var node = Nodes[itemId];
+            if (node == null) return;
+            if (!node.IsRemoved)
                 throw new InvalidOperationException("Cannot release an active item. Remove it first.");
 
+            var item = Items[itemId];
             Items[itemId] = default!;
-            Nodes[itemId] = default!;
+            Nodes[itemId] = null!;
+            onRelease?.Invoke(item);
         }
 
-        /// <summary>
-        /// Replace node at given id
-        /// </summary>
-        internal int UpdateItem(int itemId, TVector label)
+        private void RecordLayer(int layer)
         {
-            var topLayer = GetRandomLayer();
-            if (topLayer < 0) return -1;
-            var node = NewNode(topLayer);
-            node.Id = itemId;
-            Nodes[itemId] = node;
-            Items[itemId] = label;
-            return itemId;
+            while (nodesOnLayer.Count <= layer) nodesOnLayer.Add(0);
+            nodesOnLayer[layer]++;
+        }
+
+        // Called once under the node write lock. Once marked, the node cannot
+        // be chosen by a later replacement, even in a disjoint neighborhood.
+        internal void MarkRemoving(Node node)
+        {
+            lock (entryPointLock)
+            {
+                node.IsRemoved = true;
+                nodesOnLayer[node.MaxLayer]--;
+                while (nodesOnLayer.Count > 0 && nodesOnLayer[^1] == 0)
+                    nodesOnLayer.RemoveAt(nodesOnLayer.Count - 1);
+            }
         }
 
         /// <summary>
-        /// Try to move the role of entry point to neighbor at given layer.
-        /// This operations should be performed under neighborhhod lock of EP.
+        /// Look for a neighbor on this layer that also reaches the highest live layer.
+        /// Requires the entry-point and neighborhood locks.
         /// </summary>
         internal bool TryReplaceEntryPoint(int layer)
         {
-            if (EntryPoint.OutEdges[layer].Count > 0)
+            int highestLayer = nodesOnLayer.Count - 1;
+            if (highestLayer < 0)
             {
-                int replacementId = -1;
-                int maxConnections = -1;
-                for (int i = 0; i < EntryPoint.OutEdges[layer].Count; i++)
-                {
-                    var neighborId = EntryPoint.OutEdges[layer].AsSpan()[i];
-                    var neighbor = Nodes[neighborId];
-                    if (neighbor.OutEdges[layer].Count > maxConnections)
-                    {
-                        maxConnections = neighbor.OutEdges[layer].Count;
-                        replacementId = neighborId;
-                    }
-                }
-                EntryPointId = replacementId;
+                EntryPointId = -1;
                 return true;
             }
-            return false;
+
+            // Lower layers can still have an edge to a highest-layer node.
+            if (layer > highestLayer) return false;
+
+            int replacementId = -1;
+            int maxConnections = -1;
+            foreach (int neighborId in EntryPoint.OutEdges[layer].AsSpan())
+            {
+                var neighbor = Nodes[neighborId];
+                if (neighbor.IsRemoved || neighbor.MaxLayer != highestLayer ||
+                    neighbor.OutEdges[layer].Count <= maxConnections) continue;
+                maxConnections = neighbor.OutEdges[layer].Count;
+                replacementId = neighborId;
+            }
+            if (replacementId < 0) return false;
+            EntryPointId = replacementId;
+            return true;
         }
 
         /// <summary>
@@ -180,21 +219,18 @@ namespace HNSWIndex
         /// </summary>
         internal void ForceReplaceEntryPoint()
         {
-            if (Count == 0) return;
-
-            int bestLayer = -1;
-            int bestId = -1;
-            var activeIds = ActiveIds;
-            for (int i = 0; i < Count; i++)
+            // Only the last-resort path needs a full snapshot. Membership can shrink
+            // while we scan it, and removal starts before an ID leaves the active set.
+            foreach (int id in activeNodes.Snapshot())
             {
-                var candidate = Nodes[activeIds[i]];
-                if (candidate.MaxLayer > bestLayer)
+                var candidate = Nodes[id];
+                if (!candidate.IsRemoved && candidate.MaxLayer == nodesOnLayer.Count - 1)
                 {
-                    bestLayer = candidate.MaxLayer;
-                    bestId = candidate.Id;
+                    EntryPointId = id;
+                    return;
                 }
             }
-            EntryPointId = bestId;
+            EntryPointId = -1;
         }
 
         /// <summary>
@@ -202,15 +238,8 @@ namespace HNSWIndex
         /// </summary>
         internal int GetTopLayer()
         {
-            return EntryPointId >= 0 ? Nodes[EntryPointId].MaxLayer : -1;
-        }
-
-        /// <summary>
-        /// Get stable snapshot of active node ids.
-        /// </summary>
-        internal int[] ActiveIdsSnapshot()
-        {
-            return activeNodes.Snapshot();
+            int id = EntryPointId;
+            return id >= 0 ? Nodes[id].MaxLayer : -1;
         }
 
         /// <summary>

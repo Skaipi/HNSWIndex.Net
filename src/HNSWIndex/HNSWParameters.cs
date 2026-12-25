@@ -3,7 +3,8 @@ using ProtoBuf;
 
 namespace HNSWIndex
 {
-    [ProtoContract]
+    // Protobuf omits zero and false values.
+    [ProtoContract(SkipConstructor = true)]
     public class HNSWParameters<TDistance> where TDistance : struct, INumber<TDistance>, IMinMaxValue<TDistance>
     {
         /// <summary>
@@ -53,5 +54,19 @@ namespace HNSWIndex
         /// </summary>
         [ProtoMember(8)]
         public bool AllowRemovals = true;
+
+        internal HNSWParameters<TDistance> ValidatedCopy()
+        {
+            var copy = (HNSWParameters<TDistance>)MemberwiseClone();
+            ArgumentOutOfRangeException.ThrowIfNegative(copy.CollectionSize, nameof(CollectionSize));
+            ArgumentOutOfRangeException.ThrowIfNegativeOrZero(copy.MaxEdges, nameof(MaxEdges));
+            ArgumentOutOfRangeException.ThrowIfGreaterThan(copy.MaxEdges, (Array.MaxLength - 1) / 2, nameof(MaxEdges));
+            ArgumentOutOfRangeException.ThrowIfNegativeOrZero(copy.MaxCandidates, nameof(MaxCandidates));
+            ArgumentOutOfRangeException.ThrowIfNegative(copy.RemoveMaxCandidates, nameof(RemoveMaxCandidates));
+            ArgumentOutOfRangeException.ThrowIfNegative(copy.MinNN, nameof(MinNN));
+            if (!double.IsFinite(copy.DistributionRate) || copy.DistributionRate < 0)
+                throw new ArgumentOutOfRangeException(nameof(DistributionRate));
+            return copy;
+        }
     }
 }
