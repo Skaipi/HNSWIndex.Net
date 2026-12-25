@@ -85,20 +85,11 @@ namespace HNSWIndex
             var topLayer = GetRandomLayer();
             if (topLayer < 0) return -1;
 
-            // Search for empty spot first
-            if (allowRemovals && RemovedIndexes.TryPop(out int vacantId))
-            {
-                Nodes[vacantId] = NewNode(vacantId, topLayer);
-                Items[vacantId] = item;
-                activeNodes.Add(vacantId);
-                return vacantId;
-            }
-
-            // Allocate new spot
-            int slotId;
+            var node = NewNode(topLayer);
             lock (indexLock)
             {
-                slotId = Length++;
+                // Reused slots must be written to the same arrays that a resize publishes.
+                if (!allowRemovals || !RemovedIndexes.TryPop(out int slotId)) slotId = Length++;
                 if (Length > Capacity)
                 {
                     Capacity *= 2;
@@ -113,12 +104,12 @@ namespace HNSWIndex
                     Reallocated?.Invoke(this, new ReallocateEventArgs(Capacity));
                     GraphLocker.UpdateCapacity(Capacity);
                 }
-                Nodes[slotId] = NewNode(slotId, topLayer);
+                node.Id = slotId;
+                Nodes[slotId] = node;
                 Items[slotId] = item;
                 activeNodes.Add(slotId);
+                return slotId;
             }
-
-            return slotId;
         }
 
         /// <summary>
@@ -150,7 +141,9 @@ namespace HNSWIndex
         {
             var topLayer = GetRandomLayer();
             if (topLayer < 0) return -1;
-            Nodes[itemId] = NewNode(itemId, topLayer);
+            var node = NewNode(topLayer);
+            node.Id = itemId;
+            Nodes[itemId] = node;
             Items[itemId] = label;
             return itemId;
         }
@@ -237,7 +230,7 @@ namespace HNSWIndex
         /// <summary>
         /// Constriction function for new node structure.
         /// </summary>
-        private Node NewNode(int index, int topLayer)
+        private Node NewNode(int topLayer)
         {
             var outEdges = new EdgeList[topLayer + 1];
             var inEdges = allowRemovals ? new EdgeList[topLayer + 1] : [];
@@ -251,7 +244,6 @@ namespace HNSWIndex
 
             return new Node
             {
-                Id = index,
                 OutEdges = outEdges,
                 InEdges = inEdges,
             };

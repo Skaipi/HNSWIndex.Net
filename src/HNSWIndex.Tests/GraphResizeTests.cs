@@ -64,6 +64,29 @@
         }
 
         [TestMethod]
+        public void ReuseSlotDuringGraphResize()
+        {
+            var parameters = new HNSWParameters<int> { CollectionSize = 1, MaxEdges = 64, DistributionRate = 0 };
+            for (int i = 0; i < 128; i++)
+            {
+                var data = new GraphData<int, int>((a, b) => Math.Abs(a - b), parameters);
+                var id = data.AddItem(1);
+                data.RemoveItem(id);
+                data.ReleaseItem(id);
+
+                // One worker reuses the only slot while the other grows the arrays.
+                int first = -1, second = -1;
+                Parallel.Invoke(() => first = data.AddItem(2), () => second = data.AddItem(3));
+
+                Assert.AreEqual(2, data.Count);
+                Assert.IsNotNull(data.Nodes[first]);
+                Assert.IsNotNull(data.Nodes[second]);
+                Assert.AreEqual(2, data.Items[first]);
+                Assert.AreEqual(3, data.Items[second]);
+            }
+        }
+
+        [TestMethod]
         public void ActiveSetContainsCorrectTest()
         {
             Assert.IsNotNull(vectors);

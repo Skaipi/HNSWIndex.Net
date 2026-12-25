@@ -10,8 +10,6 @@
     <GeneratePackageOnBuild>True</GeneratePackageOnBuild>
     <Optimize>true</Optimize>
     <CheckForOverflowUnderflow>false</CheckForOverflowUnderflow>
-    <!-- SharpBind discovers exports by loading this assembly and its dependencies. -->
-    <CopyLocalLockFileAssemblies>true</CopyLocalLockFileAssemblies>
     <GenerateDocumentationFile>true</GenerateDocumentationFile>
     <NoWarn>$(NoWarn);CS1591</NoWarn>
     <PackageId>HNSWIndex</PackageId>
@@ -39,10 +37,6 @@
 
   <ItemGroup>
     <PackageReference Include="protobuf-net" Version="3.2.52" />
-  </ItemGroup>
-
-  <ItemGroup>
-    <ProjectReference Include="..\..\..\SharpBind\src\SharpBind\SharpBind.csproj" />
   </ItemGroup>
 
 </Project>

@@ -191,7 +191,7 @@ namespace HNSWIndex
         /// <summary>
         /// Search without protection against concurrent modifications.
         /// </summary>
-        internal NodeDistance<TDistance>[] SearchLayerQuery(int entryPointId, int layer, int k, TVector queryPoint, Func<int, bool>? filterFnc = null)
+        internal Span<NodeDistance<TDistance>> SearchLayerQuery(int entryPointId, int layer, int k, TVector queryPoint, Func<int, bool>? filterFnc = null)
         {
             filterFnc ??= noFilter;
             var topCandidates = new BinaryHeap<NodeDistance<TDistance>, DistanceComparer<TDistance>>(k, fartherFirst);
@@ -252,14 +252,14 @@ namespace HNSWIndex
 
             pool.ReleaseVisitedList(visitedList);
 
-            return topCandidates.ToArray();
+            return topCandidates.AsSpan();
         }
 
         /// <summary>
         /// Range based search for neighbors to queryPoint at given layer.
         /// Use in stateless search as it lacks locking and is not protected against concurrent modifications.
         /// </summary>
-        internal NodeDistance<TDistance>[] SearchLayerRange(int entryPointId, int layer, TDistance range, TVector queryPoint, Func<int, bool>? filterFnc = null)
+        internal Span<NodeDistance<TDistance>> SearchLayerRange(int entryPointId, int layer, TDistance range, TVector queryPoint, Func<int, bool>? filterFnc = null)
         {
             filterFnc ??= noFilter;
             var topCandidates = new BinaryHeap<NodeDistance<TDistance>, DistanceComparer<TDistance>>(data.MaxEdges(layer), fartherFirst);
@@ -321,7 +321,7 @@ namespace HNSWIndex
 
             pool.ReleaseVisitedList(visitedList);
 
-            return topCandidates.ToArray();
+            return topCandidates.AsSpan();
         }
 
         /// <summary>

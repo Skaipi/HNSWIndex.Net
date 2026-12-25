@@ -109,13 +109,20 @@ namespace HNSWIndex
             });
         }
 
+        /// <summary>Remove items using a borrowed buffer of identifiers.</summary>
+        public void Remove(ReadOnlySpan<int> indexes) => ForEachIndex(indexes, Remove);
+
         /// <summary>
         /// Allow garbage collection of item.
         /// </summary>
-        public void ReleaseItem(int itemIndex)
+        public void ReleaseItem(int itemIndex) => ReleaseItem(itemIndex, null);
+
+        private void ReleaseItem(int itemIndex, Action<TVector>? onRelease)
         {
             using var guard = operationGuard.Enter(OperationKind.Release);
+            var item = data.Items[itemIndex];
             data.ReleaseItem(itemIndex);
+            onRelease?.Invoke(item);
         }
 
         /// <summary>
@@ -127,6 +134,24 @@ namespace HNSWIndex
             {
                 ReleaseItem(indexes[i]);
             });
+        }
+
+        /// <summary>
+        /// Release removed items and optionally release their external storage on each worker.
+        /// </summary>
+        public void ReleaseItems(ReadOnlySpan<int> indexes, Action<TVector>? onRelease = null)
+        {
+            ForEachIndex(indexes, id => ReleaseItem(id, onRelease));
+        }
+
+        private static unsafe void ForEachIndex(ReadOnlySpan<int> indexes, Action<int> action)
+        {
+            // Parallel.For joins all workers before the buffer is unpinned.
+            fixed (int* start = indexes)
+            {
+                int* ids = start;
+                Parallel.For(0, indexes.Length, i => action(ids[i]));
+            }
         }
 
         /// <summary>
@@ -145,7 +170,7 @@ namespace HNSWIndex
 
             var neighborsAmount = Math.Max(parameters.MinNN, k);
             var ep = navigator.FindEntryPointQuery(layer, query);
-            var topCandidates = navigator.SearchLayerQuery(ep.Id, layer, neighborsAmount, query, indexFilter);
+            var topCandidates = navigator.SearchLayerQuery(ep.Id, layer, neighborsAmount, query, indexFilter).ToArray();
 
             if (k < neighborsAmount)
             {
@@ -182,7 +207,7 @@ namespace HNSWIndex
                 indexFilter = (index) => filterFnc(data.Items[index]);
 
             var ep = navigator.FindEntryPointQuery(layer, query);
-            var topCandidates = navigator.SearchLayerRange(ep.Id, layer, range, query, indexFilter);
+            var topCandidates = navigator.SearchLayerRange(ep.Id, layer, range, query, indexFilter).ToArray();
             return topCandidates.OrderBy(c => c.Dist).ToList().ConvertAll(CandidateToResult);
         }
 
@@ -212,7 +237,7 @@ namespace HNSWIndex
             var result = new List<KNNResult<TVector, TDistance>>[Math.Min(ep.MaxLayer, maxLayer) + 1];
             for (int layer = Math.Min(ep.MaxLayer, maxLayer); layer >= minLayer; layer--)
             {
-                var candidates = navigator.SearchLayerQuery(ep.Id, layer, k, query).OrderBy(c => c.Dist).ToList();
+                var candidates = navigator.SearchLayerQuery(ep.Id, layer, k, query).ToArray().OrderBy(c => c.Dist).ToList();
                 ep = data.Nodes[candidates[0].Id];
                 result[layer] = candidates.Count > 1 ? candidates[1..].ConvertAll(CandidateToResult) : new();
             }
