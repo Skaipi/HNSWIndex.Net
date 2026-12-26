@@ -310,7 +310,7 @@
                 static (a, b) => Math.Abs(a.Value - b.Value));
             var id = index.Add(item);
 
-            Assert.ThrowsException<InvalidOperationException>(() => index.ReleaseItem(id));
+            Assert.ThrowsExactly<InvalidOperationException>(() => index.ReleaseItem(id));
             Assert.AreEqual(1, index.Count);
             Assert.AreSame(item, index.Items().Single());
             Assert.AreSame(item, index.Data.Items[id]);

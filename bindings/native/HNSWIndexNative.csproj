@@ -10,7 +10,7 @@
     <SharpBindStrictDocumentation>true</SharpBindStrictDocumentation>
   </PropertyGroup>
   <ItemGroup>
-    <PackageReference Include="SharpBind" Version="[0.2.0]" />
+    <PackageReference Include="SharpBind" Version="[0.2.1]" />
     <ProjectReference Include="$(SharpBindInputProject)" />
   </ItemGroup>
 

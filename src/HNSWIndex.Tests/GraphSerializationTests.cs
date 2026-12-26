@@ -1,6 +1,7 @@
 namespace HNSWIndex.Tests
 {
     using HNSWIndex;
+    using ProtoBuf;
 
     [TestClass]
     public sealed class GraphSerializationTests
@@ -42,7 +43,7 @@ namespace HNSWIndex.Tests
             Assert.AreEqual(0, loaded.KnnQuery(12, 1).Single().Id);
             Assert.AreEqual(1, loaded.Add(13));
             Assert.AreEqual(0, loaded.GetInfo().Layers.Single().MaxInEdges);
-            Assert.ThrowsException<InvalidOperationException>(() => loaded.Remove(0));
+            Assert.ThrowsExactly<InvalidOperationException>(() => loaded.Remove(0));
         }
 
         [TestMethod]

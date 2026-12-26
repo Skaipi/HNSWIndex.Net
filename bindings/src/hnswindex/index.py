@@ -36,11 +36,7 @@ _DEFAULTS = HNSWParameters(
 
 
 class Index:
-    """Approximate nearest neighbors using sq_euclid, cosine or ucosine.
-
-    The first nonempty batch determines the vector width. The dim argument
-    is retained for compatibility. Keywords override the supplied parameters.
-    """
+    """Approximate nearest neighbors using sq_euclid, cosine or ucosine."""
 
     def __init__(
         self,
@@ -104,30 +100,24 @@ class Index:
 
     @staticmethod
     def _rows(data: npt.ArrayLike) -> npt.NDArray[np.float32]:
-        return np.atleast_2d(np.require(data, dtype=np.float32, requirements=["C", "A"]))
+        return np.atleast_2d(
+            np.require(data, dtype=np.float32, requirements=["C", "A"])
+        )
 
     def add(self, vecs: npt.ArrayLike) -> npt.NDArray[np.int32]:
-        """Return IDs in row order. Contiguous float32 inputs are shared.
-
-        Do not modify or resize shared storage until every row has been
-        removed or the index is closed. Pass a copy to isolate the index.
-        """
+        """Copy each vector into the index and return IDs in row order."""
         return self._native.add(self._rows(vecs))
 
     def remove(self, ids: npt.ArrayLike) -> None:
         """Remove and release distinct active IDs in one batch.
 
         Do not overlap removal with other operations. A failed batch may have
-        removed some IDs. Closing the index releases any remaining buffers.
+        removed some IDs.
         """
-        values = np.asarray(ids)
-        if values.dtype != np.int32 and values.size:
-            if not np.issubdtype(values.dtype, np.integer):
-                raise TypeError("Expected integer IDs")
-            bounds = np.iinfo(np.int32)
-            if int(values.min()) < bounds.min or int(values.max()) > bounds.max:
-                raise OverflowError("Item ID exceeds the int32 range")
-        self._native.remove(np.require(values, dtype=np.int32, requirements=["C", "A"]))
+        values = np.ravel(ids)
+        if values.size and not np.issubdtype(values.dtype, np.integer):
+            raise TypeError("Expected integer IDs")
+        self._native.remove(values)
 
     def knn_query(
         self, queries: npt.ArrayLike, k: int
@@ -141,7 +131,7 @@ class Index:
 
     def knn_ids(self, query: npt.ArrayLike, k: int) -> npt.NDArray[np.int32]:
         """Return up to k nearest IDs for one query, without padding."""
-        return self._native.knn_query(np.require(query, dtype=np.float32, requirements=["C", "A"]), k)
+        return self._native.knn_query(np.asarray(query, dtype=np.float32).ravel(), k)
 
     def batch_knn_query(self, queries: npt.ArrayLike, k: int) -> npt.NDArray[np.int32]:
         """Return just the ID matrix, padded with -1 for missing neighbors."""
@@ -156,7 +146,9 @@ class Index:
         """Return lists of ID and distance arrays, one pair per query."""
         rows = self._native.range_query(self._rows(queries), radius)
         ids = [np.fromiter(row, dtype=np.int32, count=len(row)) for row in rows]
-        distances = [np.fromiter(row.values(), dtype=np.float32, count=len(row)) for row in rows]
+        distances = [
+            np.fromiter(row.values(), dtype=np.float32, count=len(row)) for row in rows
+        ]
         return ids, distances
 
     @property
@@ -164,7 +156,7 @@ class Index:
         return self._closed
 
     def close(self) -> None:
-        """Wait for active operations and release shared vector storage."""
+        """Wait for active operations and release the index handle."""
         with self._config_lock:
             self._closed = True
             index = self._index

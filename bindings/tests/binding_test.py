@@ -1,5 +1,3 @@
-import weakref
-
 import numpy as np
 
 from hnswindex import HNSWParameters, Index
@@ -24,15 +22,16 @@ def test_only_batch_queries_pad_missing_neighbors():
         np.testing.assert_array_equal(index.knn_ids(query, 3), [second, first])
 
 
-def test_remove_releases_batch_after_its_last_row():
-    with Index(size=2) as index:
-        rows = np.eye(2, dtype=np.float32)
-        batch = weakref.ref(rows)
-        first, last = index.add(rows)
-        del rows
+def test_reusing_input_and_removed_ids_preserves_surviving_vectors():
+    with Index(size=4) as index:
+        rows = np.array([[0, 0], [1, 0]], dtype=np.float32)
+        first, second = index.add(rows)
+        rows[:, 0] += 2
+        third, last = index.add(rows)
+        index.remove([first, third, last])
+        replacement = index.add([4, 0]).item()
 
-        index.remove([first])
-        assert batch() is not None
-        np.testing.assert_array_equal(index.knn_ids([0, 1], 1), [last])
-        index.remove([last])
-        assert batch() is None
+        assert replacement in (first, third, last)
+        ids, distances = index.knn_query([1, 0], 2)
+        np.testing.assert_array_equal(ids, [[second, replacement]])
+        np.testing.assert_array_equal(distances, [[0, 9]])
