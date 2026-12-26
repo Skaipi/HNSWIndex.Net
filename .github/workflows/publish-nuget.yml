@@ -9,23 +9,24 @@ jobs:
 
     steps:
       - name: Check out code
-        uses: actions/checkout@v3
+        uses: actions/checkout@v7
 
       - name: Set up .NET versions
-        uses: actions/setup-dotnet@v3
+        uses: actions/setup-dotnet@v6
         with:
           dotnet-version: |
-            8.0.x
             9.0.x
+            10.0.x
+            11.0.x
 
       - name: Restore dependencies
-        run: dotnet restore ./src/HNSWIndex/HNSWIndex.csproj
+        run: dotnet restore ./src/HNSWIndex.Tests/HNSWIndex.Tests.csproj
 
       - name: Build
         run: dotnet build ./src/HNSWIndex/HNSWIndex.csproj --configuration Release --no-restore
 
       - name: Test
-        run: dotnet test ./src/HNSWIndex/HNSWIndex.csproj --verbosity normal
+        run: dotnet test ./src/HNSWIndex.Tests/HNSWIndex.Tests.csproj --configuration Release --no-restore --verbosity normal
 
       - name: Pack
         run: dotnet pack ./src/HNSWIndex/HNSWIndex.csproj --configuration Release -o ./artifacts

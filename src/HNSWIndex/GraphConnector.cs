@@ -5,7 +5,6 @@ namespace HNSWIndex
 {
     internal class GraphConnector<TVector, TDistance> where TDistance : struct, INumber<TDistance>, IMinMaxValue<TDistance>
     {
-        private static Func<int, bool> noFilter = _ => true;
         private GraphData<TVector, TDistance> data;
         private GraphNavigator<TVector, TDistance> navigator;
         private HNSWParameters<TDistance> parameters;
@@ -21,15 +20,14 @@ namespace HNSWIndex
         /// Establish connections from newly inserted node to the graph.
         /// If graph is empty, create new graph from a node.
         /// </summary>
-        internal void ConnectNewNode(int nodeId)
+        internal void ConnectNewNode(Node currNode)
         {
-            var currNode = data.Nodes[nodeId];
             lock (data.entryPointLock)
             {
                 if (currNode.MaxLayer > data.GetTopLayer())
                 {
                     AddNewConnections(currNode);
-                    data.EntryPointId = nodeId;
+                    data.EntryPointId = currNode.Id;
                     return;
                 }
             }
@@ -43,117 +41,114 @@ namespace HNSWIndex
         internal void RemoveNodeConnections(Node item)
         {
             item.NodeLock.EnterWriteLock();
-            item.IsRemoved = true;
-            item.NodeLock.ExitWriteLock();
+            try
+            {
+                if (item.IsRemoved) return;
+                data.MarkRemoving(item);
+            }
+            finally
+            {
+                item.NodeLock.ExitWriteLock();
+            }
 
             for (int layer = item.MaxLayer; layer >= 0; layer--)
             {
                 using var lockToken = data.GraphLocker.LockNodeNeighborhood(item, layer);
 
-                ReplaceEntryPointIfNeeded(item, layer);
-                RemoveConnectionsAtLayer(item, layer);
+                if (item.Id == data.EntryPointId)
+                {
+                    lock (data.entryPointLock)
+                    {
+                        if (!data.TryReplaceEntryPoint(layer) && layer == 0)
+                            data.ForceReplaceEntryPoint();
+                    }
+                }
+                DetachOutgoingReferences(item, layer);
+                if (item.InEdges[layer].Count != 0) RepairIncomingEdges(item, layer);
                 if (layer == 0) data.RemoveItem(item.Id); // Remove label before leaving locks
             }
         }
 
         /// <summary>
-        /// Moves the entry point status if the removed node was the entry point.
+        /// Remove incoming edges of removed node and select replacements for the affected neighbor nodes.
         /// </summary>
-        private void ReplaceEntryPointIfNeeded(Node removedNode, int layer)
-        {
-            if (removedNode.Id != data.EntryPointId) return;
-            if (data.TryReplaceEntryPoint(layer)) return;
-            if (layer > 0) return;
-
-            if (data.Count == 1)
-            {
-                data.EntryPointId = -1;
-                return;
-            }
-
-            data.ForceReplaceEntryPoint();
-        }
-
-        /// <summary>
-        /// Remove node from the graph at given layer.
-        /// </summary>
-        private void RemoveConnectionsAtLayer(Node removedNode, int layer)
+        private void RepairIncomingEdges(Node removedNode, int layer)
         {
             int maxEdges = data.MaxEdges(layer);
-            DetachOutgoingReferences(removedNode, layer);
-
-            var affectedNodes = removedNode.InEdges[layer].ToArray();
+            var affectedNodes = removedNode.InEdges[layer].AsSpan();
             var searchCandidates = navigator.SearchLayer(removedNode.Id, layer, parameters.RemoveMaxCandidates, data.Items[removedNode.Id], id => id != removedNode.Id);
             var candidateDistances = ArrayPool<NodeDistance<TDistance>>.Shared.Rent(searchCandidates.Length + maxEdges);
-            var oldSeen = new HashSet<int>(maxEdges);
-            var newSeen = new HashSet<int>(maxEdges);
-            for (int i = 0; i < affectedNodes.Length; i++)
+            try
             {
-                var affectedNodeId = affectedNodes[i];
-                var affectedNode = data.Nodes[affectedNodeId];
-                RemoveOutEdge(affectedNode, removedNode, layer);
-                var affectedNodeNeighbors = affectedNode.OutEdges[layer].AsSpan();
-                oldSeen.Clear();
-                newSeen.Clear();
-
-                var oldCount = affectedNodeNeighbors.Length;
-                var oldIds = new int[oldCount];
-                affectedNode.OutEdges[layer].AsSpan().CopyTo(oldIds);
-
-                int candidateCount = 0;
-                // Add existing neighbors.
-                for (int j = 0; j < oldCount; j++)
+                var oldSeen = new HashSet<int>(maxEdges);
+                var newSeen = new HashSet<int>(maxEdges);
+                for (int i = 0; i < affectedNodes.Length; i++)
                 {
-                    int id = oldIds[j];
-                    candidateDistances[candidateCount++] = new NodeDistance<TDistance>(id, data.Distance(id, affectedNodeId));
-                    oldSeen.Add(id);
-                }
+                    var affectedNodeId = affectedNodes[i];
+                    var affectedNode = data.Nodes[affectedNodeId];
+                    RemoveOutEdge(affectedNode, removedNode, layer);
+                    var oldIds = affectedNode.OutEdges[layer].ToArray();
+                    oldSeen.Clear();
+                    newSeen.Clear();
 
-                // Add search candidates, deduplicated against old neighbors and previous candidates.
-                for (int j = 0; j < searchCandidates.Length; j++)
-                {
-                    var candidateId = searchCandidates[j].Id;
-                    if (candidateId == affectedNodeId) continue;
-                    if (oldSeen.Contains(candidateId)) continue;
-                    candidateDistances[candidateCount++] = new NodeDistance<TDistance>(candidateId, data.Distance(candidateId, affectedNodeId));
-                }
-
-                var newOut = Heuristic<TDistance>.RelativeNeighborPruning(candidateDistances.AsSpan(0, candidateCount), data.Distance, maxEdges).AsSpan();
-                for (int j = 0; j < newOut.Length; j++) { newSeen.Add(newOut[j]); }
-
-                // Remove references for old neighbors no longer present.
-                for (int j = 0; j < oldCount; j++)
-                {
-                    var oldNeighborId = oldIds[j];
-                    if (newSeen.Contains(oldNeighborId)) continue;
-
-                    var oldNeighbor = data.Nodes[oldNeighborId];
-                    lock (affectedNode.OutEdgesLock) affectedNode.OutEdges[layer].Remove(oldNeighborId);
-                    lock (oldNeighbor.InEdgesLock) oldNeighbor.InEdges[layer].Remove(affectedNodeId);
-                }
-
-                // Add references for newly selected neighbors.
-                for (int j = 0; j < newOut.Length; j++)
-                {
-                    var newNeighborId = newOut[j];
-                    if (oldSeen.Contains(newNeighborId)) continue;
-
-                    var newNeighbor = data.Nodes[newNeighborId];
-                    var locked = newNeighbor.NodeLock.TryEnterReadLock(0);
-                    try
+                    int candidateCount = 0;
+                    // Add existing neighbors.
+                    for (int j = 0; j < oldIds.Length; j++)
                     {
-                        if (!locked || newNeighbor.IsRemoved) continue;
-
-                        lock (affectedNode.OutEdgesLock) affectedNode.OutEdges[layer].Add(newNeighborId);
-                        lock (newNeighbor.InEdgesLock) newNeighbor.InEdges[layer].Add(affectedNodeId);
+                        int id = oldIds[j];
+                        candidateDistances[candidateCount++] = new NodeDistance<TDistance>(id, data.Distance(id, affectedNodeId));
+                        oldSeen.Add(id);
                     }
-                    finally
+
+                    // Add search candidates, deduplicated against old neighbors and previous candidates.
+                    for (int j = 0; j < searchCandidates.Length; j++)
                     {
-                        if (locked) newNeighbor.NodeLock.ExitReadLock();
+                        var candidateId = searchCandidates[j].Id;
+                        if (candidateId == affectedNodeId) continue;
+                        if (oldSeen.Contains(candidateId)) continue;
+                        candidateDistances[candidateCount++] = new NodeDistance<TDistance>(candidateId, data.Distance(candidateId, affectedNodeId));
+                    }
+
+                    var newOut = Heuristic<TDistance>.RelativeNeighborPruning(candidateDistances.AsSpan(0, candidateCount), data.Distance, maxEdges).AsSpan();
+                    for (int j = 0; j < newOut.Length; j++) { newSeen.Add(newOut[j]); }
+
+                    // Remove references for old neighbors no longer present.
+                    for (int j = 0; j < oldIds.Length; j++)
+                    {
+                        var oldNeighborId = oldIds[j];
+                        if (newSeen.Contains(oldNeighborId)) continue;
+
+                        var oldNeighbor = data.Nodes[oldNeighborId];
+                        lock (affectedNode.OutEdgesLock) affectedNode.OutEdges[layer].Remove(oldNeighborId);
+                        lock (oldNeighbor.InEdgesLock) oldNeighbor.InEdges[layer].Remove(affectedNodeId);
+                    }
+
+                    // Add references for newly selected neighbors.
+                    for (int j = 0; j < newOut.Length; j++)
+                    {
+                        var newNeighborId = newOut[j];
+                        if (oldSeen.Contains(newNeighborId)) continue;
+
+                        var newNeighbor = data.Nodes[newNeighborId];
+                        var locked = newNeighbor.NodeLock.TryEnterReadLock(0);
+                        try
+                        {
+                            if (!locked || newNeighbor.IsRemoved) continue;
+
+                            lock (affectedNode.OutEdgesLock) affectedNode.OutEdges[layer].Add(newNeighborId);
+                            lock (newNeighbor.InEdgesLock) newNeighbor.InEdges[layer].Add(affectedNodeId);
+                        }
+                        finally
+                        {
+                            if (locked) newNeighbor.NodeLock.ExitReadLock();
+                        }
                     }
                 }
             }
-            ArrayPool<NodeDistance<TDistance>>.Shared.Return(candidateDistances);
+            finally
+            {
+                ArrayPool<NodeDistance<TDistance>>.Shared.Return(candidateDistances);
+            }
         }
 
         /// <summary>
@@ -219,15 +214,20 @@ namespace HNSWIndex
 
             var candidates = oldOutSpan;
             var candidatesDistances = ArrayPool<NodeDistance<TDistance>>.Shared.Rent(candidates.Length);
-            for (int i = 0; i < candidates.Length; i++)
+            try
             {
-                int cand = candidates[i];
-                candidatesDistances[i] = new NodeDistance<TDistance>(cand, data.Distance(cand, node.Id));
+                for (int i = 0; i < candidates.Length; i++)
+                {
+                    int cand = candidates[i];
+                    candidatesDistances[i] = new NodeDistance<TDistance>(cand, data.Distance(cand, node.Id));
+                }
+                newOut = Heuristic<TDistance>.RelativeNeighborPruning(candidatesDistances.AsSpan(0, candidates.Length), data.Distance, data.MaxEdges(layer));
+                node.OutEdges[layer] = newOut;
             }
-            newOut = Heuristic<TDistance>.RelativeNeighborPruning(candidatesDistances.AsSpan(0, candidates.Length), data.Distance, data.MaxEdges(layer));
-            node.OutEdges[layer] = newOut;
-
-            ArrayPool<NodeDistance<TDistance>>.Shared.Return(candidatesDistances);
+            finally
+            {
+                ArrayPool<NodeDistance<TDistance>>.Shared.Return(candidatesDistances);
+            }
             if (parameters.AllowRemovals == false) return;
 
             var newOutSpan = newOut.AsSpan();

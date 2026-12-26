@@ -1,5 +1,5 @@
-﻿using System.Numerics;
 using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
 using System.Runtime.Intrinsics.X86;
 using System.Runtime.Intrinsics;
 
@@ -7,18 +7,29 @@ namespace HNSWIndex.Metrics
 {
     public class SquaredEuclideanMetric
     {
-        // NOTE: We assume a and b have the same dimension
-        public static unsafe float Compute(float[] a, float[] b)
-        {
-            int i = 0;
-            int length = a.Length;
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static float Compute(float[] a, float[] b) => Compute(a.AsSpan(), b.AsSpan());
 
-            fixed (float* ptrA = a, ptrB = b)
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static float Compute(ReadOnlyMemory<float> a, ReadOnlyMemory<float> b) => Compute(a.Span, b.Span);
+
+        /// <summary>Compute squared Euclidean distance without copying inputs.</summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static unsafe float Compute(ReadOnlySpan<float> a, ReadOnlySpan<float> b)
+        {
+            if (a.Length != b.Length) throw new ArgumentException("Vectors must have the same dimension.", nameof(b));
+
+            int length = a.Length;
+            fixed (float* ptrA = &MemoryMarshal.GetReference(a), ptrB = &MemoryMarshal.GetReference(b))
             {
+                int i = 0;
 
                 if (Avx.IsSupported)
                 {
                     Vector256<float> acc256 = Vector256<float>.Zero;
+                    // Independent accumulators keep the unrolled loads from waiting on one FMA chain.
+                    Vector256<float> acc256Second = Vector256<float>.Zero;
                     int step = Vector256<float>.Count;
                     int stop = length & ~(step - 1);
 
@@ -32,8 +43,9 @@ namespace HNSWIndex.Metrics
                         var a1 = Avx.LoadVector256(ptrA + i + step);
                         var b1 = Avx.LoadVector256(ptrB + i + step);
                         var d1 = Avx.Subtract(a1, b1);
-                        acc256 = Fma.IsSupported ? Fma.MultiplyAdd(d1, d1, acc256) : Avx.Add(acc256, Avx.Multiply(d1, d1));
+                        acc256Second = Fma.IsSupported ? Fma.MultiplyAdd(d1, d1, acc256Second) : Avx.Add(acc256Second, Avx.Multiply(d1, d1));
                     }
+                    acc256 = Avx.Add(acc256, acc256Second);
                     for (; i < stop; i += step)
                     {
                         var a0 = Avx.LoadVector256(ptrA + i);
@@ -102,9 +114,16 @@ namespace HNSWIndex.Metrics
 
     public class EuclideanMetric
     {
-        public static float Compute(float[] a, float[] b)
-        {
-            return (float)Math.Sqrt(SquaredEuclideanMetric.Compute(a, b));
-        }
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static float Compute(float[] a, float[] b) => Compute(a.AsSpan(), b.AsSpan());
+
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static float Compute(ReadOnlyMemory<float> a, ReadOnlyMemory<float> b) => Compute(a.Span, b.Span);
+
+        /// <summary>Compute Euclidean distance without copying inputs.</summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static float Compute(ReadOnlySpan<float> a, ReadOnlySpan<float> b)
+            => (float)Math.Sqrt(SquaredEuclideanMetric.Compute(a, b));
     }
 }

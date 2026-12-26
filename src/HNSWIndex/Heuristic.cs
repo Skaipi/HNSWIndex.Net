@@ -13,7 +13,14 @@ namespace HNSWIndex
             if (candidates.Length < maxEdges)
             {
                 var ids = new EdgeList(candidates.Length);
-                for (int i = 0; i < candidates.Length; i++) ids.Add(candidates[i].Id);
+                // The input can be a max-heap. Descent starts at the first returned ID.
+                int closest = 0;
+                for (int i = 0; i < candidates.Length; i++)
+                {
+                    ids.Add(candidates[i].Id);
+                    if (candidates[i].Dist < candidates[closest].Dist) closest = i;
+                }
+                if (closest != 0) (ids.Buffer[0], ids.Buffer[closest]) = (ids.Buffer[closest], ids.Buffer[0]);
                 return ids;
             }
 

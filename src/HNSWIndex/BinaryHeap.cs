@@ -44,6 +44,8 @@ namespace HNSWIndex
             return buffer[0.._count];
         }
 
+        internal Span<T> AsSpan() => buffer.AsSpan(0, _count);
+
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         internal void Clear()
         {

@@ -6,29 +6,32 @@
         [TestMethod]
         public void SquareEuclideanDistanceTest()
         {
-            var a = Utils.RandomVectors(127, 1)[0];
-            var b = Utils.RandomVectors(127, 1)[0];
+            var vectors = Utils.RandomVectors(127, 2);
+            var a = vectors[0];
+            var b = vectors[1];
 
             float epsilon = 1e-6f;
             var oddVectorsResult = Metrics.SquaredEuclideanMetric.Compute(a, b);
             var oddVectorsReference = SquareEuclideanDistanceReference(a, b);
 
-            Assert.IsTrue(Math.Abs(oddVectorsResult - oddVectorsReference) < epsilon);
+            Assert.AreEqual(oddVectorsReference, oddVectorsResult, epsilon * oddVectorsReference);
 
-            a = Utils.RandomVectors(128, 1)[0];
-            b = Utils.RandomVectors(128, 1)[0];
+            vectors = Utils.RandomVectors(128, 2);
+            a = vectors[0];
+            b = vectors[1];
 
             var alignedVectorsResult = Metrics.SquaredEuclideanMetric.Compute(a, b);
             var alignedVectorsReference = SquareEuclideanDistanceReference(a, b);
 
-            Assert.IsTrue(Math.Abs(alignedVectorsResult - alignedVectorsReference) < epsilon);
+            Assert.AreEqual(alignedVectorsReference, alignedVectorsResult, epsilon * alignedVectorsReference);
         }
 
         [TestMethod]
         public void EuclideanDistanceTest()
         {
-            var a = Utils.RandomVectors(127, 1)[0];
-            var b = Utils.RandomVectors(127, 1)[0];
+            var vectors = Utils.RandomVectors(127, 2);
+            var a = vectors[0];
+            var b = vectors[1];
 
             float epsilon = 1e-6f;
             var oddVectorsResult = Metrics.EuclideanMetric.Compute(a, b);
@@ -36,8 +39,9 @@
 
             Assert.IsTrue(Math.Abs(oddVectorsResult - oddVectorsReference) < epsilon);
 
-            a = Utils.RandomVectors(128, 1)[0];
-            b = Utils.RandomVectors(128, 1)[0];
+            vectors = Utils.RandomVectors(128, 2);
+            a = vectors[0];
+            b = vectors[1];
 
             var alignedVectorsResult = Metrics.EuclideanMetric.Compute(a, b);
             var alignedVectorsReference = EuclideanDistanceReference(a, b);
@@ -48,8 +52,9 @@
         [TestMethod]
         public void CosineDistanceTest()
         {
-            var a = Utils.RandomVectors(127, 1)[0];
-            var b = Utils.RandomVectors(127, 1)[0];
+            var vectors = Utils.RandomVectors(127, 2);
+            var a = vectors[0];
+            var b = vectors[1];
             float epsilon = 1e-6f;
 
             var oddVectorsResult = Metrics.CosineMetric.Compute(a, b);
@@ -57,8 +62,9 @@
 
             Assert.IsTrue(Math.Abs(oddVectorsResult - oddVectorsReference) < epsilon);
 
-            a = Utils.RandomVectors(128, 1)[0];
-            b = Utils.RandomVectors(128, 1)[0];
+            vectors = Utils.RandomVectors(128, 2);
+            a = vectors[0];
+            b = vectors[1];
 
             var alignedVectorsResult = Metrics.CosineMetric.Compute(a, b);
             var alignedVectorsReference = CosineDistanceReference(a, b);
@@ -69,8 +75,9 @@
         [TestMethod]
         public void UnitCosineDistanceTest()
         {
-            var a = Utils.RandomVectors(127, 1)[0];
-            var b = Utils.RandomVectors(127, 1)[0];
+            var vectors = Utils.RandomVectors(127, 2);
+            var a = vectors[0];
+            var b = vectors[1];
             Utils.Normalize(a);
             Utils.Normalize(b);
 
@@ -80,8 +87,9 @@
 
             Assert.IsTrue(Math.Abs(oddVectorsResult - oddVecorsReference) < epsilon);
 
-            a = Utils.RandomVectors(128, 1)[0];
-            b = Utils.RandomVectors(128, 1)[0];
+            vectors = Utils.RandomVectors(128, 2);
+            a = vectors[0];
+            b = vectors[1];
             Utils.Normalize(a);
             Utils.Normalize(b);
 
@@ -93,13 +101,14 @@
 
         public static float SquareEuclideanDistanceReference(float[] a, float[] b)
         {
-            float result = 0;
+            // Compare SIMD reductions against a higher-precision scalar sum.
+            double result = 0;
             for (int i = 0; i < a.Length; i++)
             {
-                var diff = a[i] - b[i];
+                double diff = (double)a[i] - b[i];
                 result += diff * diff;
             }
-            return result;
+            return (float)result;
         }
 
         public static float EuclideanDistanceReference(float[] a, float[] b)

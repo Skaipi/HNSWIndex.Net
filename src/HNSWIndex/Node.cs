@@ -15,8 +15,10 @@ namespace HNSWIndex
 
         public ReaderWriterLockSlim NodeLock { get; } = new();
 
+        private volatile bool isRemoved;
+
         [ProtoMember(2)]
-        public bool IsRemoved { get; set; } = false;
+        public bool IsRemoved { get => isRemoved; set => isRemoved = value; }
 
         [ProtoMember(3)]
         public EdgeList[] OutEdges = Array.Empty<EdgeList>();

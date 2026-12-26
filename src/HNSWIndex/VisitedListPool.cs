@@ -7,18 +7,22 @@
     /// <summary>
     /// List of visited nodes. Every element of the list has associated unique version which describe when it was discovered.
     /// </summary>
-    internal class VisitedList
+    internal sealed class VisitedList : IDisposable
     {
+        private readonly VisitedListPool owner;
         internal short CurrVersion;
         internal short[] Nodes;
         internal int Count => Nodes.Length;
 
         [SkipLocalsInit]
-        internal VisitedList(int numElements)
+        internal VisitedList(VisitedListPool owner, int numElements)
         {
+            this.owner = owner;
             CurrVersion = 0;
             Nodes = new short[numElements];
         }
+
+        public void Dispose() => owner.ReleaseVisitedList(this);
 
         /// <summary>
         /// Marks node as visited in current version of the list.
@@ -69,11 +73,10 @@
     /// <summary>
     /// Pool of VisitedList objects, allowing multiple threads to share them.
     /// Gives exclusive access to a list via GetFreeVisitedList method.
-    /// Finally thread should return the list via ReleaseVisitedList.
+    /// Dispose each borrowed list to return it, including on callback exceptions.
     /// </summary>
     internal class VisitedListPool
     {
-        //TODO: Consider implementing API of using statement
         private readonly Stack<VisitedList> pool;
         private readonly object poolLock = new object();
         private int numElements;
@@ -87,7 +90,7 @@
 
             for (int i = 0; i < initPoolSize; i++)
             {
-                pool.Push(new VisitedList(elementsAmount));
+                pool.Push(new VisitedList(this, elementsAmount));
             }
         }
 
@@ -109,13 +112,13 @@
                 }
                 else
                 {
-                    result = new VisitedList(expectedSize);
+                    result = new VisitedList(this, expectedSize);
                 }
             }
 
             if (result.Count < expectedSize)
             {
-                result = new VisitedList(expectedSize);
+                result = new VisitedList(this, expectedSize);
             }
 
             result.Next();
@@ -150,7 +153,7 @@
                 pool.Clear();
                 for (int i = 0; i < currCapacity; i++)
                 {
-                    pool.Push(new VisitedList(newCapacity));
+                    pool.Push(new VisitedList(this, newCapacity));
                 }
             }
         }
