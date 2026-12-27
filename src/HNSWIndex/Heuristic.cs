@@ -49,7 +49,44 @@ namespace HNSWIndex
 
             var outIds = new EdgeList(maxEdges + 1);
             for (int k = 0; k < resultCount; k++) outIds.Add(resultList[k].Id);
+            outIds.MarkPruned();
             return outIds;
+        }
+
+        /// <summary>
+        /// Prune a full list of previously selected neighbors after one append.
+        /// No earlier neighbor excluded a later one in the previous pass, so only
+        /// pairs involving the new neighbor can change the selection.
+        /// </summary>
+        internal static EdgeList PruneAfterInsertion(Span<NodeDistance<TDistance>> candidates, Func<int, int, TDistance> distanceFnc)
+        {
+            var neighbors = candidates[..^1];
+            var added = candidates[^1];
+
+            int position = 0;
+            while (position < neighbors.Length && AscencingOrder.Compare(neighbors[position], added) < 0)
+            {
+                position++;
+            }
+
+            var result = new EdgeList(candidates.Length);
+            bool accept = position < neighbors.Length;
+            for (int i = 0; i < position; i++)
+            {
+                result.Add(neighbors[i].Id);
+                if (accept && distanceFnc(neighbors[i].Id, added.Id) < added.Dist) accept = false;
+            }
+
+            // Add pruned node at correct position and check validity of remaining nodes.
+            if (accept) result.Add(added.Id);
+            for (int i = position; i < neighbors.Length && result.Count < neighbors.Length; i++)
+            {
+                if (accept && distanceFnc(added.Id, neighbors[i].Id) < neighbors[i].Dist) continue;
+                result.Add(neighbors[i].Id);
+            }
+
+            result.MarkPruned();
+            return result;
         }
     }
 }

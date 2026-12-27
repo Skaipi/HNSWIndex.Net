@@ -210,7 +210,8 @@ namespace HNSWIndex
         {
             int removedCount = 0;
             EdgeList newOut;
-            var oldOutSpan = node.OutEdges[layer].AsSpan();
+            var oldOut = node.OutEdges[layer];
+            var oldOutSpan = oldOut.AsSpan();
 
             var candidates = oldOutSpan;
             var candidatesDistances = ArrayPool<NodeDistance<TDistance>>.Shared.Rent(candidates.Length);
@@ -221,7 +222,11 @@ namespace HNSWIndex
                     int cand = candidates[i];
                     candidatesDistances[i] = new NodeDistance<TDistance>(cand, data.Distance(cand, node.Id));
                 }
-                newOut = Heuristic<TDistance>.RelativeNeighborPruning(candidatesDistances.AsSpan(0, candidates.Length), data.Distance, data.MaxEdges(layer));
+                var distances = candidatesDistances.AsSpan(0, candidates.Length);
+                int maxEdges = data.MaxEdges(layer);
+                newOut = oldOut.PrunedCount == maxEdges && oldOut.Count == maxEdges + 1
+                    ? Heuristic<TDistance>.PruneAfterInsertion(distances, data.Distance)
+                    : Heuristic<TDistance>.RelativeNeighborPruning(distances, data.Distance, maxEdges);
                 node.OutEdges[layer] = newOut;
             }
             finally
