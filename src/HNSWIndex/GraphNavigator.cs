@@ -124,8 +124,8 @@ namespace HNSWIndex
         internal NodeDistance<TDistance>[] SearchLayer(int entryPointId, int layer, int k, TVector queryPoint, Func<int, bool>? filterFnc = null)
         {
             filterFnc ??= noFilter;
-            var topCandidates = new BinaryHeap<NodeDistance<TDistance>, DistanceComparer<TDistance>>(k, fartherFirst);
-            var candidates = new BinaryHeap<NodeDistance<TDistance>, ReverseDistanceComparer<TDistance>>(k * 2, closerFirst);
+            using var topCandidates = new BinaryHeap<NodeDistance<TDistance>, DistanceComparer<TDistance>>(k, fartherFirst);
+            using var candidates = new BinaryHeap<NodeDistance<TDistance>, ReverseDistanceComparer<TDistance>>(k * 2, closerFirst);
 
             var entry = new NodeDistance<TDistance>(entryPointId, data.Distance(entryPointId, queryPoint));
             var farthestResultDist = TDistance.MaxValue;
@@ -193,8 +193,8 @@ namespace HNSWIndex
         internal Span<NodeDistance<TDistance>> SearchLayerQuery(int entryPointId, int layer, int k, TVector queryPoint, Func<int, bool>? filterFnc = null)
         {
             filterFnc ??= noFilter;
-            var topCandidates = new BinaryHeap<NodeDistance<TDistance>, DistanceComparer<TDistance>>(k, fartherFirst);
-            var candidates = new BinaryHeap<NodeDistance<TDistance>, ReverseDistanceComparer<TDistance>>(k * 2, closerFirst);
+            using var topCandidates = new BinaryHeap<NodeDistance<TDistance>, DistanceComparer<TDistance>>(k, fartherFirst);
+            using var candidates = new BinaryHeap<NodeDistance<TDistance>, ReverseDistanceComparer<TDistance>>(k * 2, closerFirst);
 
             var entry = new NodeDistance<TDistance>(entryPointId, data.Distance(entryPointId, queryPoint));
             var farthestResultDist = TDistance.MaxValue;
@@ -249,7 +249,7 @@ namespace HNSWIndex
                 }
             }
 
-            return topCandidates.AsSpan();
+            return topCandidates.ToArray();
         }
 
         /// <summary>
@@ -261,8 +261,8 @@ namespace HNSWIndex
             filterFnc ??= noFilter;
             // Maintain a bounded nearest-neighbor search independently of the radius
             // and filter. Out-of-range nodes can be the only route into the radius.
-            var topCandidates = new BinaryHeap<NodeDistance<TDistance>, DistanceComparer<TDistance>>(breadth, fartherFirst);
-            var candidates = new BinaryHeap<NodeDistance<TDistance>, ReverseDistanceComparer<TDistance>>(data.MaxEdges(layer) * 2, closerFirst);
+            using var topCandidates = new BinaryHeap<NodeDistance<TDistance>, DistanceComparer<TDistance>>(breadth, fartherFirst);
+            using var candidates = new BinaryHeap<NodeDistance<TDistance>, ReverseDistanceComparer<TDistance>>(data.MaxEdges(layer) * 2, closerFirst);
             var matches = new List<NodeDistance<TDistance>>();
 
             var entry = new NodeDistance<TDistance>(entryPointId, data.Distance(entryPointId, queryPoint));
