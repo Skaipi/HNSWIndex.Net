@@ -159,7 +159,7 @@ namespace HNSWIndex
                     for (int i = 0; i < neighborsIds.Length; ++i)
                     {
                         int neighborId = neighborsIds[i];
-                        if (visitedList.Contains(neighborId)) continue;
+                        if (!visitedList.Add(neighborId)) continue;
 
                         var neighborDistance = data.Distance(neighborId, queryPoint);
                         // enqueue perspective neighbors to expansion list
@@ -177,9 +177,6 @@ namespace HNSWIndex
                             if (topCandidates.Count > 0)
                                 farthestResultDist = topCandidates.Peek().Dist;
                         }
-
-                        // update visited list
-                        visitedList.Add(neighborId);
                     }
                 }
             }
@@ -225,7 +222,7 @@ namespace HNSWIndex
                 for (int i = 0; i < neighborsIds.Length; ++i)
                 {
                     int neighborId = neighborsIds[i];
-                    if (visitedList.Contains(neighborId)) continue;
+                    if (!visitedList.Add(neighborId)) continue;
 
                     var neighborDistance = data.Distance(neighborId, queryPoint);
                     // enqueue perspective neighbors to expansion list
@@ -243,9 +240,6 @@ namespace HNSWIndex
                         if (topCandidates.Count > 0)
                             farthestResultDist = topCandidates.Peek().Dist;
                     }
-
-                    // update visited list
-                    visitedList.Add(neighborId);
                 }
             }
 
@@ -280,8 +274,7 @@ namespace HNSWIndex
 
                 foreach (int id in data.Nodes[current.Id].OutEdges[layer].AsSpan())
                 {
-                    if (visitedList.Contains(id)) continue;
-                    visitedList.Add(id);
+                    if (!visitedList.Add(id)) continue;
                     var neighbor = new NodeDistance<TDistance>(id, data.Distance(id, queryPoint));
                     if (topCandidates.Count < breadth || neighbor.Dist < topCandidates.Peek().Dist)
                     {

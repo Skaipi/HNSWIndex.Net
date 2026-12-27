@@ -25,23 +25,21 @@
         public void Dispose() => owner.ReleaseVisitedList(this);
 
         /// <summary>
-        /// Marks node as visited in current version of the list.
+        /// Mark the node as visited and return true only on its first visit in this search.
         /// </summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        internal void Add(int nodeId)
+        internal bool Add(int nodeId)
         {
-            if ((uint)nodeId >= (uint)Nodes.Length) EnsureCapacity(nodeId + 1);
-            Nodes[nodeId] = CurrVersion;
-        }
+            var nodes = Nodes;
+            if ((uint)nodeId >= (uint)nodes.Length)
+            {
+                GrowAndAdd(nodeId);
+                return true;
+            }
 
-        /// <summary>
-        /// Check if node has been visited.
-        /// </summary>
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        internal bool Contains(int nodeId)
-        {
-            if ((uint)nodeId >= (uint)Nodes.Length) return false; // nothing marked yet
-            return Nodes[nodeId] == CurrVersion;
+            if (nodes[nodeId] == CurrVersion) return false;
+            nodes[nodeId] = CurrVersion;
+            return true;
         }
 
         /// <summary>
@@ -59,14 +57,14 @@
         }
 
         /// <summary>
-        /// Expand existing list. This happend when data expanded during search operation, hence, within one version.
+        /// The graph can grow during a search. An ID beyond the current capacity is always a first visit.
         /// </summary>
-        private void EnsureCapacity(int min)
+        private void GrowAndAdd(int nodeId)
         {
-            if (Nodes.Length >= min) return;
-            int newLen = Nodes.Length == 0 ? min : Nodes.Length;
-            while (newLen < min) newLen <<= 1;
+            int newLen = Nodes.Length == 0 ? nodeId + 1 : Nodes.Length;
+            while (newLen <= nodeId) newLen <<= 1;
             Array.Resize(ref Nodes, newLen);
+            Nodes[nodeId] = CurrVersion;
         }
     }
 
