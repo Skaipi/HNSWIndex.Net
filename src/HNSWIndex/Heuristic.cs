@@ -88,5 +88,19 @@ namespace HNSWIndex
             result.MarkPruned();
             return result;
         }
+
+
+        /// <summary>
+        /// A full, pruned list is ordered by distance. A candidate strictly beyond
+        /// its last neighbor cannot displace any of the selected neighbors.
+        /// </summary>
+        internal static bool IsBeyondPrunedNeighbors(Node node, int layer, int candidateId, int maxEdges, Func<int, int, TDistance> distanceFnc)
+        {
+            var edges = node.OutEdges[layer];
+            if (edges.Count != maxEdges || edges.PrunedCount != edges.Count) return false;
+
+            int farthestId = edges.AsSpan()[^1];
+            return distanceFnc(candidateId, node.Id) > distanceFnc(farthestId, node.Id);
+        }
     }
 }

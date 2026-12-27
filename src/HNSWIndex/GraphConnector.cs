@@ -191,6 +191,17 @@ namespace HNSWIndex
                         lock (neighbor.InEdgesLock) neighbor.InEdges[layer].Add(currNode.Id);
                     }
 
+                    // Ealy exit from heuristic optimization
+                    if (Heuristic<TDistance>.IsBeyondPrunedNeighbors(neighbor, layer, currNode.Id, data.MaxEdges(layer), data.Distance))
+                    {
+                        // Only the forward edge survives. Undo the assumed reverse edge.
+                        if (parameters.AllowRemovals)
+                        {
+                            lock (currNode.InEdgesLock) currNode.InEdges[layer].Remove(newNeighborId);
+                        }
+                        continue;
+                    }
+
                     neighbor.OutEdges[layer].Add(currNode.Id);
 
                     if (neighbor.OutEdges[layer].Count > data.MaxEdges(layer))
