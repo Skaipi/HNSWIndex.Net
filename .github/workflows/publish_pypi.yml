@@ -22,17 +22,35 @@ jobs:
   build_wheels:
     name: Build wheels on ${{ matrix.os }}
     runs-on: ${{ matrix.os }}
+    container: ${{ matrix.container }}
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-15, windows-latest]
+        include:
+          - os: macos-15
+          - os: windows-latest
+          - os: ubuntu-22.04
+            container: quay.io/pypa/manylinux_2_28_x86_64
 
     steps:
       - uses: actions/checkout@v7
 
-      - uses: actions/setup-python@v7
+      - if: runner.os != 'Linux'
+        uses: actions/setup-python@v7
         with:
           python-version: ${{ inputs.python-version }}
+
+      - name: Select manylinux Python and install Native AOT prerequisites
+        if: runner.os == 'Linux'
+        shell: bash
+        env:
+          PYTHON_VERSION: ${{ inputs.python-version }}
+        run: |
+          IFS=. read -r major minor _ <<< "$PYTHON_VERSION"
+          abi="cp$major$minor"
+          test -x "/opt/python/$abi-$abi/bin/python"
+          echo "/opt/python/$abi-$abi/bin" >> "$GITHUB_PATH"
+          dnf install -y clang lld zlib-devel libicu openssl-devel
 
       - uses: actions/setup-dotnet@v6
         with:
@@ -43,6 +61,9 @@ jobs:
 
       - if: runner.os == 'macOS'
         run: python -m pip install "delocate>=0.12"
+
+      - if: runner.os == 'Linux'
+        run: python -m pip install "auditwheel>=6" "patchelf>=0.14"
 
       - name: Build SharpBind wheel
         env:

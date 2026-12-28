@@ -7,7 +7,7 @@
     <GenerateDocumentationFile>true</GenerateDocumentationFile>
   </PropertyGroup>
   <ItemGroup>
-    <PackageReference Include="SharpBind" Version="[0.2.1]" />
+    <PackageReference Include="SharpBind" Version="[0.3.0]" />
     <ProjectReference Include="../../src/HNSWIndex/HNSWIndex.csproj" />
   </ItemGroup>
 </Project>

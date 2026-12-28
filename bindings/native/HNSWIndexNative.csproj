@@ -9,8 +9,14 @@
     <SharpBindWheelOutput>$(MSBuildProjectDirectory)/../dist</SharpBindWheelOutput>
     <SharpBindStrictDocumentation>true</SharpBindStrictDocumentation>
   </PropertyGroup>
+  <PropertyGroup Condition="'$(RuntimeIdentifier)' == 'win-x64' or '$(RuntimeIdentifier)' == 'linux-x64'">
+    <SharpBindCpuDispatch>x86-64-v3</SharpBindCpuDispatch>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(RuntimeIdentifier)' == 'osx-arm64'">
+    <SharpBindCpuDispatch>apple-m5</SharpBindCpuDispatch>
+  </PropertyGroup>
   <ItemGroup>
-    <PackageReference Include="SharpBind" Version="[0.2.1]" />
+    <PackageReference Include="SharpBind" Version="[0.3.0]" />
     <ProjectReference Include="$(SharpBindInputProject)" />
   </ItemGroup>
 
