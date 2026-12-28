@@ -47,11 +47,15 @@ namespace HNSWIndex.Python
             }, parameters);
         }
 
-        private static List<float[]> CopyRows(ReadOnlyTensorView<float> matrix)
+        private static (int Count, int Width) MatrixShape(ReadOnlyTensorView<float> matrix)
         {
             if (matrix.Shape.Length != 2) throw new ArgumentException("Expected a matrix of row vectors.");
-            int count = checked((int)matrix.Shape[0]);
-            int width = checked((int)matrix.Shape[1]);
+            return (checked((int)matrix.Shape[0]), checked((int)matrix.Shape[1]));
+        }
+
+        private static List<float[]> CopyRows(ReadOnlyTensorView<float> matrix)
+        {
+            var (count, width) = MatrixShape(matrix);
             var data = matrix.AsSpan();
             var rows = new List<float[]>(count);
             for (int i = 0; i < count; i++)
@@ -92,7 +96,7 @@ namespace HNSWIndex.Python
             int k = checked((int)ids.Shape[1]);
             var labels = ids.AsSpan();
             var scores = distances.AsSpan();
-            var results = index.BatchKnnQuery(CopyRows(queries), k);
+            var results = QueryRows(queries, k);
             for (int i = 0; i < results.Length; i++)
             {
                 var row = results[i];
@@ -102,6 +106,26 @@ namespace HNSWIndex.Python
                     if (!scores.IsEmpty) scores[i * k + j] = row[j].Distance;
                 }
             }
+        }
+
+        private unsafe List<KNNResult<float[], float>>[] QueryRows(ReadOnlyTensorView<float> queries, int k)
+        {
+            var (count, width) = MatrixShape(queries);
+            var data = queries.AsSpan();
+            var results = new List<KNNResult<float[], float>>[count];
+
+            // Parallel.For joins all workers before the borrowed matrix goes out of scope.
+            fixed (float* start = data)
+            {
+                float* rows = start;
+                Parallel.For(0, count, () => new float[width], (i, _, query) =>
+                {
+                    new ReadOnlySpan<float>(rows + i * width, width).CopyTo(query);
+                    results[i] = index.KnnQuery(query, k);
+                    return query;
+                }, _ => { });
+            }
+            return results;
         }
 
         /// <summary>Find neighbors within the requested distance.</summary>
