@@ -1,6 +1,6 @@
 [project]
 name = "hnswindex"
-version = "1.6.0"
+version = "2.0.0"
 description = "HNSWIndex.Net python module"
 readme = "README.md"
 license = "MIT"
