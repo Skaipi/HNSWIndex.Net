@@ -23,7 +23,7 @@ Or inside your **.csproj**:
 ## Getting Started
 ### 1. Optionally configure parameters
 ```c#
-var parameters = new HNSWParameters
+var parameters = new HNSWParameters<float>
 { 
     RandomSeed = 123,
     DistributionRate = 1.0,
@@ -56,6 +56,13 @@ Parallel.For(0, vectors.Count, i => {
 var k = 5;
 var results = index.KnnQuery(queryPoint, k);
 ```
+For raw IDs and distances:
+
+```c#
+Span<int> ids = stackalloc int[100];
+Span<float> distances = stackalloc float[100];
+int count = index.KnnQuery(queryPoint, ids, distances);
+```
 ### 5. Save and Load graph from file system
 ```c#
 index.Serialize(pathToFile);
@@ -81,18 +88,13 @@ pip install hnswindex
 import numpy as np
 from hnswindex import Index
 
-vectors = np.random.rand(2_000, 128)
+vectors = np.random.default_rng(42).random((2_000, 128), dtype=np.float32)
 
-# Create index (metric options: "sq_euclid", "cosine", "ucosine")
-index = Index(dim=128, metric="sq_euclid")
-index.set_collection_size(2_000)
-
-# Batch add data
-ids = index.add(vectors)
-
-# Batch query data
-# Note: distances are squared Euclidean when metric="sq_euclid".
-ids, distances = index.knn_query(vectors, k=1)
+with Index(size=2_000, metric="sq_euclid") as index:
+    ids = index.add(vectors)
+    neighbors, squared_distances = index.knn_query(vectors, k=1)
+    index.remove(ids[:100])
 ```
+
 # License
 This software is licensed under the [MIT](LICENSE.TXT) license

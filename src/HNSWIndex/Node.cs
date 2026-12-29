@@ -15,8 +15,10 @@ namespace HNSWIndex
 
         public ReaderWriterLockSlim NodeLock { get; } = new();
 
+        private volatile bool isRemoved;
+
         [ProtoMember(2)]
-        public bool IsRemoved { get; set; } = false;
+        public bool IsRemoved { get => isRemoved; set => isRemoved = value; }
 
         [ProtoMember(3)]
         public EdgeList[] OutEdges = Array.Empty<EdgeList>();
@@ -34,6 +36,12 @@ namespace HNSWIndex
         public int[] Buffer;
         [ProtoMember(2)]
         public int Count;
+
+        // It allows pruning optimization.
+        // Appending preserves the prefix selected by the heuristic.
+        internal int PrunedCount { get; private set; }
+
+        internal void MarkPruned() => PrunedCount = Count;
 
         public EdgeList(int capacity)
         {
@@ -58,7 +66,13 @@ namespace HNSWIndex
         public ReadOnlySpan<int> AsSpan() => new ReadOnlySpan<int>(Buffer, 0, Count);
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public Span<int> AsWritableSpan() => new Span<int>(Buffer, 0, Count);
+        public Span<int> AsWritableSpan()
+        {
+            // Writer can arbitrarily modify list so invalidate optimization.
+            PrunedCount = 0;
+            return new Span<int>(Buffer, 0, Count);
+        }
+
         public int[] ToArray() => AsSpan().ToArray();
         public List<int> ToList() => AsSpan().ToArray().ToList();
 
@@ -84,6 +98,7 @@ namespace HNSWIndex
             {
                 if (jitBuffer[i] == value)
                 {
+                    PrunedCount = 0;
                     int last = --Count;
                     if (i != last) jitBuffer[i] = jitBuffer[last];
                     return true;

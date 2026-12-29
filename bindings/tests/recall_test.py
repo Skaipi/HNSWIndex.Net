@@ -47,12 +47,9 @@ def test_resize():
 
 
 def test_range_query():
-    vectors = np.random.rand(2_000, DIM)
-    index = Index(DIM)
-    index.set_collection_size(100)
-
-    ids = index.add(vectors)
-    result_ids, distances = index.range_query(vectors, 16.0)
-
-    for d in distances:
-        assert all(d < 16.0)
+    with Index(size=3) as index:
+        ids = index.add([[0, 0], [1, 0], [2, 0]])
+        matches, distances = index.range_query([[0, 0], [10, 0]], 1.0)
+        np.testing.assert_array_equal(matches[0], ids[:2])
+        np.testing.assert_array_equal(distances[0], [0, 1])
+        assert matches[1].size == distances[1].size == 0

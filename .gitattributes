@@ -1,0 +1,2 @@
+# Unix style endings
+*.sh text eol=lf

@@ -84,7 +84,7 @@
                 Assert.IsTrue(layer.MaxInEdges == 0);
             }
 
-            Assert.ThrowsException<InvalidOperationException>(() => index.Remove(0));
+            Assert.ThrowsExactly<InvalidOperationException>(() => index.Remove(0));
         }
     }
 }

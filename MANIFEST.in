@@ -1,4 +1,0 @@
-recursive-include bindings/artifacts/native *
-include README.md
-
-global-exclude *.pdb *.xml *.dbg
