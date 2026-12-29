@@ -26,7 +26,7 @@ jobs:
         run: dotnet build ./src/HNSWIndex/HNSWIndex.csproj --configuration Release --no-restore
 
       - name: Test
-        run: dotnet test ./src/HNSWIndex.Tests/HNSWIndex.Tests.csproj --configuration Release --no-restore --verbosity normal
+        run: dotnet test --project ./src/HNSWIndex.Tests/HNSWIndex.Tests.csproj --configuration Release --no-restore --verbosity normal
 
       - name: Pack
         run: dotnet pack ./src/HNSWIndex/HNSWIndex.csproj --configuration Release -o ./artifacts
