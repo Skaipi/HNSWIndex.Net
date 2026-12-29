@@ -2,6 +2,15 @@ name: Publish NuGet Package
 
 on:
   workflow_dispatch:
+    inputs:
+      version:
+        description: Exact version committed in SharpBind.csproj
+        required: true
+        type: string
+
+permissions:
+  contents: read
+  id-token: write
 
 jobs:
   build-and-publish:
@@ -31,5 +40,13 @@ jobs:
       - name: Pack
         run: dotnet pack ./src/HNSWIndex/HNSWIndex.csproj --configuration Release -o ./artifacts
 
+      - name: NuGet login with OIDC
+        uses: NuGet/login@v1
+        id: login
+        with:
+          user: ${{ vars.NUGET_USER }}
+
       - name: Publish to NuGet
-        run: dotnet nuget push ./artifacts/*.nupkg --api-key ${{ secrets.NUGET_API_KEY }} --source https://api.nuget.org/v3/index.json
+        env:
+          NUGET_API_KEY: ${{ steps.login.outputs.NUGET_API_KEY }}
+        run: dotnet nuget push ./artifacts/*.nupkg --api-key "$NUGET_API_KEY" --source https://api.nuget.org/v3/index.json
