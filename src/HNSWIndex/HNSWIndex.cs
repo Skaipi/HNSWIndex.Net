@@ -157,14 +157,36 @@ namespace HNSWIndex
             if (data.Count <= 0 || k < 1) return new List<KNNResult<TVector, TDistance>>();
 
             using var guard = operationGuard.Enter(OperationKind.Search);
-            Func<int, bool> indexFilter = _ => true;
-            if (filterFnc is not null)
-                indexFilter = (index) => filterFnc(data.Items[index]);
+            return ToResults(FindNearest(query, k, filterFnc, layer));
+        }
 
+        /// <summary>
+        /// Get K nearest neighbors and write results to provided buffers.
+        /// </summary>
+        public int KnnQuery(TVector query, Span<int> ids, Span<TDistance> distances = default, Func<TVector, bool>? filterFnc = null, int layer = 0)
+        {
+            if (!distances.IsEmpty && distances.Length < ids.Length)
+                throw new ArgumentException("Expected space for a distance per ID.", nameof(distances));
+            if (data.Count <= 0 || ids.IsEmpty) return 0;
+
+            using var guard = operationGuard.Enter(OperationKind.Search);
+            var neighbors = FindNearest(query, ids.Length, filterFnc, layer);
+            for (int i = 0; i < neighbors.Length; i++)
+            {
+                ids[i] = neighbors[i].Id;
+                if (!distances.IsEmpty) distances[i] = neighbors[i].Dist;
+            }
+            return neighbors.Length;
+        }
+
+        private ReadOnlySpan<NodeDistance<TDistance>> FindNearest(TVector query, int k, Func<TVector, bool>? filterFnc, int layer)
+        {
+            Func<int, bool>? indexFilter = filterFnc is null ? null : id => filterFnc(data.Items[id]);
             var neighborsAmount = Math.Min(data.Count, Math.Max(parameters.MinNN, k));
             var ep = navigator.FindEntryPointQuery(layer, query);
             var candidates = navigator.SearchLayerQuery(ep.Id, layer, neighborsAmount, query, indexFilter);
-            return SortedResults(candidates, k);
+            candidates.Sort(new DistanceComparer<TDistance>());
+            return candidates[..Math.Min(k, candidates.Length)];
         }
 
         /// <summary>
@@ -197,7 +219,8 @@ namespace HNSWIndex
             var ep = navigator.FindEntryPointQuery(layer, query);
             int breadth = Math.Clamp(parameters.MinNN, 1, data.Count);
             var candidates = navigator.SearchLayerRange(ep.Id, layer, range, query, breadth, indexFilter);
-            return SortedResults(candidates, candidates.Length);
+            candidates.Sort(new DistanceComparer<TDistance>());
+            return ToResults(candidates);
         }
 
         /// <summary>
@@ -297,12 +320,10 @@ namespace HNSWIndex
         /// </summary>
         public int Count => data.Count;
 
-        private List<KNNResult<TVector, TDistance>> SortedResults(Span<NodeDistance<TDistance>> candidates, int limit)
+        private List<KNNResult<TVector, TDistance>> ToResults(ReadOnlySpan<NodeDistance<TDistance>> candidates)
         {
-            candidates.Sort(new DistanceComparer<TDistance>());
-            int count = Math.Min(limit, candidates.Length);
-            var results = new List<KNNResult<TVector, TDistance>>(count);
-            for (int i = 0; i < count; i++) results.Add(CandidateToResult(candidates[i]));
+            var results = new List<KNNResult<TVector, TDistance>>(candidates.Length);
+            foreach (var candidate in candidates) results.Add(CandidateToResult(candidate));
             return results;
         }
 

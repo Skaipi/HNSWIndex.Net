@@ -56,6 +56,13 @@ Parallel.For(0, vectors.Count, i => {
 var k = 5;
 var results = index.KnnQuery(queryPoint, k);
 ```
+For raw IDs and distances:
+
+```c#
+Span<int> ids = stackalloc int[100];
+Span<float> distances = stackalloc float[100];
+int count = index.KnnQuery(queryPoint, ids, distances);
+```
 ### 5. Save and Load graph from file system
 ```c#
 index.Serialize(pathToFile);

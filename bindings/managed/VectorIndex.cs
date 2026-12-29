@@ -1,3 +1,4 @@
+using System.Runtime.InteropServices;
 using HNSWIndex.Metrics;
 using SharpBind;
 
@@ -86,46 +87,50 @@ namespace HNSWIndex.Python
         public int[] KnnQuery(float[] query, int k) =>
             index.KnnQuery(query, k).Select(item => item.Id).ToArray();
 
-        /// <summary>Search a matrix in parallel, writing results into the provided arrays.</summary>
+        /// <summary>Search a matrix in parallel. The input and output buffers must be disjoint.</summary>
         /// <param name="queries">Contiguous float32 row vectors.</param>
         /// <param name="ids">Output identifier matrix with k columns.</param>
         /// <param name="distances">Matching distance matrix, or an empty array for identifiers only.</param>
         [PythonExport]
         public void BatchKnnQuery(ReadOnlyTensorView<float> queries, TensorView<int> ids, TensorView<float> distances)
         {
+            var (count, width) = MatrixShape(queries);
+            if (ids.Shape.Length != 2 || ids.Shape[0] != count)
+                throw new ArgumentException("Expected one row of IDs per query.", nameof(ids));
+            if (distances.Length != 0 && !distances.Shape.SequenceEqual(ids.Shape))
+                throw new ArgumentException("Expected the same shape as the ID matrix.", nameof(distances));
+
             int k = checked((int)ids.Shape[1]);
+            var data = queries.AsSpan();
             var labels = ids.AsSpan();
             var scores = distances.AsSpan();
-            var results = QueryRows(queries, k);
-            for (int i = 0; i < results.Length; i++)
-            {
-                var row = results[i];
-                for (int j = 0; j < row.Count; j++)
-                {
-                    labels[i * k + j] = row[j].Id;
-                    if (!scores.IsEmpty) scores[i * k + j] = row[j].Distance;
-                }
-            }
+            var labelStorage = MemoryMarshal.Cast<int, float>(labels);
+            if (data.Overlaps(labelStorage) || data.Overlaps(scores) || scores.Overlaps(labelStorage))
+                throw new ArgumentException("Query and result buffers must not overlap.");
+
+            QueryRows(data, count, width, k, labels, scores);
         }
 
-        private unsafe List<KNNResult<float[], float>>[] QueryRows(ReadOnlyTensorView<float> queries, int k)
+        private unsafe void QueryRows(ReadOnlySpan<float> data, int count, int width, int k, Span<int> ids, Span<float> distances)
         {
-            var (count, width) = MatrixShape(queries);
-            var data = queries.AsSpan();
-            var results = new List<KNNResult<float[], float>>[count];
+            if (ids.IsEmpty) return;
 
-            // Parallel.For joins all workers before the borrowed matrix goes out of scope.
-            fixed (float* start = data)
+            // Each worker owns its output row. Parallel.For joins before the buffers are unpinned.
+            fixed (float* start = data, distanceStart = distances)
+            fixed (int* idStart = ids)
             {
                 float* rows = start;
+                int* labels = idStart;
+                float* scores = distanceStart;
                 Parallel.For(0, count, () => new float[width], (i, _, query) =>
                 {
                     new ReadOnlySpan<float>(rows + i * width, width).CopyTo(query);
-                    results[i] = index.KnnQuery(query, k);
+                    var rowIds = new Span<int>(labels + i * k, k);
+                    var rowDistances = scores == null ? Span<float>.Empty : new Span<float>(scores + i * k, k);
+                    index.KnnQuery(query, rowIds, rowDistances);
                     return query;
                 }, _ => { });
             }
-            return results;
         }
 
         /// <summary>Find neighbors within the requested distance.</summary>
