@@ -5,21 +5,29 @@
     using System.Runtime.CompilerServices;
 
     /// <summary>
-    /// List of visited nodes. Every element of the list has associated unique version which describe when it was discovered.
+    /// Tracks which nodes have already been visited during a graph search.
+    ///
+    /// Node IDs are partitioned into blocks of 16 consecutive nodes. Each block
+    /// stores a bitmask of visited nodes and the version of the search to which
+    /// that bitmask belongs.
+    ///
+    /// Starting a new search increments the current version, implicitly
+    /// invalidating all previous visits.
     /// </summary>
     internal sealed class VisitedList : IDisposable
     {
+        private const int NodesPerBlock = 16;
         private readonly VisitedListPool owner;
-        internal short CurrVersion;
-        internal short[] Nodes;
-        internal int Count => Nodes.Length;
+        private (ushort Version, ushort Mask)[] blocks;
+        private ushort version;
+        internal int Count { get; private set; }
 
         [SkipLocalsInit]
         internal VisitedList(VisitedListPool owner, int numElements)
         {
             this.owner = owner;
-            CurrVersion = 0;
-            Nodes = new short[numElements];
+            Count = numElements;
+            blocks = new (ushort, ushort)[BlockCount(numElements)];
         }
 
         public void Dispose() => owner.ReleaseVisitedList(this);
@@ -30,15 +38,15 @@
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         internal bool Add(int nodeId)
         {
-            var nodes = Nodes;
-            if ((uint)nodeId >= (uint)nodes.Length)
-            {
-                GrowAndAdd(nodeId);
-                return true;
-            }
+            uint id = (uint)nodeId;
+            if (id >= (uint)Count) Grow(nodeId);
 
-            if (nodes[nodeId] == CurrVersion) return false;
-            nodes[nodeId] = CurrVersion;
+            ref var block = ref blocks[id / NodesPerBlock]; // block number
+            int bit = 1 << (int)(id % NodesPerBlock); // position in block
+
+            int mask = block.Version == version ? block.Mask : 0; // clear on new version
+            if ((mask & bit) != 0) return false;
+            block = (version, (ushort)(mask | bit));
             return true;
         }
 
@@ -47,24 +55,25 @@
         /// </summary>
         internal void Next()
         {
-            CurrVersion++;
-            // Overflow occurred and version is no longer unique
-            if (CurrVersion == 0)
+            version++;
+            if (version == 0)
             {
-                Array.Clear(Nodes, 0, Nodes.Length);
-                CurrVersion++;
+                Array.Clear(blocks);
+                version++;
             }
         }
 
+        private static int BlockCount(int count) => (int)(((long)count + NodesPerBlock - 1) / NodesPerBlock);
+
         /// <summary>
-        /// The graph can grow during a search. An ID beyond the current capacity is always a first visit.
+        /// The graph can grow while this list is in use.
         /// </summary>
-        private void GrowAndAdd(int nodeId)
+        private void Grow(int nodeId)
         {
-            int newLen = Nodes.Length == 0 ? nodeId + 1 : Nodes.Length;
-            while (newLen <= nodeId) newLen <<= 1;
-            Array.Resize(ref Nodes, newLen);
-            Nodes[nodeId] = CurrVersion;
+            int newLen = Count == 0 ? checked(nodeId + 1) : Count;
+            while (newLen <= nodeId) newLen = checked(newLen * 2);
+            Array.Resize(ref blocks, BlockCount(newLen));
+            Count = newLen;
         }
     }
 
