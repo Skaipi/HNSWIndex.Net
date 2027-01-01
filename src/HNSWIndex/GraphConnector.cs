@@ -8,12 +8,14 @@ namespace HNSWIndex
         private GraphData<TVector, TDistance> data;
         private GraphNavigator<TVector, TDistance> navigator;
         private HNSWParameters<TDistance> parameters;
+        internal GraphOptimizer<TVector, TDistance> Optimizer { get; }
 
         internal GraphConnector(GraphData<TVector, TDistance> graphData, GraphNavigator<TVector, TDistance> graphNavigator, HNSWParameters<TDistance> hnswParams)
         {
             data = graphData;
             navigator = graphNavigator;
             parameters = hnswParams;
+            Optimizer = new GraphOptimizer<TVector, TDistance>(graphData);
         }
 
         /// <summary>
@@ -89,6 +91,9 @@ namespace HNSWIndex
                     var affectedNodeId = affectedNodes[i];
                     var affectedNode = data.Nodes[affectedNodeId];
                     RemoveOutEdge(affectedNode, removedNode, layer);
+
+                    if (!Optimizer.ShouldRepairNode(affectedNodeId)) continue;
+
                     var oldIds = affectedNode.OutEdges[layer].ToArray();
                     oldSeen.Clear();
                     newSeen.Clear();
@@ -193,8 +198,7 @@ namespace HNSWIndex
                         lock (neighbor.InEdgesLock) neighbor.InEdges[layer].Add(currNode.Id);
                     }
 
-                    // Ealy exit from heuristic optimization
-                    if (Heuristic<TDistance>.IsBeyondPrunedNeighbors(neighbor, layer, currNode.Id, data.MaxEdges(layer), data.Distance))
+                    if (Optimizer.IsBeyondPrunedNeighbors(neighbor, layer, currNode.Id))
                     {
                         // Only the forward edge survives. Undo the assumed reverse edge.
                         if (parameters.AllowRemovals)
@@ -236,10 +240,7 @@ namespace HNSWIndex
                     candidatesDistances[i] = new NodeDistance<TDistance>(cand, data.Distance(cand, node.Id));
                 }
                 var distances = candidatesDistances.AsSpan(0, candidates.Length);
-                int maxEdges = data.MaxEdges(layer);
-                newOut = oldOut.PrunedCount == maxEdges && oldOut.Count == maxEdges + 1
-                    ? Heuristic<TDistance>.PruneAfterInsertion(distances, data.Distance)
-                    : Heuristic<TDistance>.RelativeNeighborPruning(distances, data.Distance, maxEdges);
+                newOut = Optimizer.PruneAfterInsertion(node, layer, distances);
                 node.OutEdges[layer] = newOut;
             }
             finally

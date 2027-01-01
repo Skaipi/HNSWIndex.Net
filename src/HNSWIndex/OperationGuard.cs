@@ -1,6 +1,6 @@
 namespace HNSWIndex
 {
-    internal enum OperationKind { Add = 1, Search, Delete, Release }
+    internal enum OperationKind { Add = 1, Search, Delete, Release, Batch }
 
     internal sealed class OperationGuard
     {
@@ -36,7 +36,8 @@ namespace HNSWIndex
                 var count = before & CountMask;
                 var activeKind = (OperationKind)(before >> 32);
 
-                if (before != 0 && activeKind != kind)
+                // A batch enters once on behalf of all its workers and requires an idle index.
+                if (before != 0 && (activeKind != kind || kind == OperationKind.Batch))
                     throw new InvalidOperationException(
                         $"Cannot start {kind} while {activeKind} is active.");
 

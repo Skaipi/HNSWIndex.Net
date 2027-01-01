@@ -69,7 +69,8 @@ index.Serialize(pathToFile);
 var index = HNSWIndex<float[], float>.Deserialize(Metrics.SquaredEuclideanMetric.Compute, pathToFile);
 ```
 ## Concurrency notes
-Operations are **thread-safe per type**. You may run multiple operations of the same type in parallel on a single index instance. Mixing **different** operation types concurrently on the same index instance is not supported.
+Operations are **thread-safe per type**. You may run multiple operations of the same type in parallel on a single index instance. Mixing **different** operation types concurrently on the same index instance is not supported. **A batch call requires exclusive access to its index** and should not be called in parallel.
+
 ## Parameters
  - **MaxEdges** - Maximum number of outgoing edges per node. Sometimes labeld as **M**
  - **MaxCandidates** - Number of nodes resolved during insert operation. Sometimes labeled as **efConstruction**

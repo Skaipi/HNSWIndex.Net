@@ -1,4 +1,5 @@
 ﻿using System.Numerics;
+using System.Runtime.InteropServices;
 using ProtoBuf;
 
 namespace HNSWIndex
@@ -63,7 +64,11 @@ namespace HNSWIndex
         public int Add(TVector item)
         {
             using var guard = operationGuard.Enter(OperationKind.Add);
+            return AddItem(item);
+        }
 
+        private int AddItem(TVector item)
+        {
             var node = data.AddItem(item);
             lock (node.OutEdgesLock) connector.ConnectNewNode(node);
             return node.Id;
@@ -74,10 +79,11 @@ namespace HNSWIndex
         /// </summary>
         public int[] Add(List<TVector> items)
         {
+            using var guard = operationGuard.Enter(OperationKind.Batch);
             var idArray = new int[items.Count];
             Parallel.For(0, items.Count, (i) =>
             {
-                idArray[i] = Add(items[i]);
+                idArray[i] = AddItem(items[i]);
             });
             return idArray;
         }
@@ -89,10 +95,15 @@ namespace HNSWIndex
         /// </summary>
         public void Remove(int itemIndex)
         {
+            using var guard = operationGuard.Enter(OperationKind.Delete);
+            RemoveItem(itemIndex);
+        }
+
+        private void RemoveItem(int itemIndex)
+        {
             if (parameters.AllowRemovals == false)
                 throw new InvalidOperationException("Removals are disabled in this index instance.");
 
-            using var guard = operationGuard.Enter(OperationKind.Delete);
             if ((uint)itemIndex >= (uint)data.Length)
                 throw new ArgumentOutOfRangeException(nameof(itemIndex), "Item ID is outside index bounds.");
             if (data.Nodes[itemIndex] is { } item) connector.RemoveNodeConnections(item);
@@ -104,37 +115,44 @@ namespace HNSWIndex
         /// </summary>
         public void Remove(List<int> indexes)
         {
-            Parallel.For(0, indexes.Count, (i) =>
-            {
-                Remove(indexes[i]);
-            });
+            ArgumentNullException.ThrowIfNull(indexes);
+            Remove(CollectionsMarshal.AsSpan(indexes));
         }
 
         /// <summary>Remove items using a borrowed buffer of identifiers.</summary>
-        public void Remove(ReadOnlySpan<int> indexes) => ForEachIndex(indexes, Remove);
+        public void Remove(ReadOnlySpan<int> indexes)
+        {
+            using var guard = operationGuard.Enter(OperationKind.Batch);
+            connector.Optimizer.BeginRemovalBatch(indexes);
+            try
+            {
+                ForEachIndex(indexes, RemoveItem);
+            }
+            finally
+            {
+                connector.Optimizer.EndRemovalBatch();
+            }
+        }
 
         /// <summary>
         /// Allow garbage collection of item.
         /// </summary>
-        public void ReleaseItem(int itemIndex) => ReleaseItem(itemIndex, null);
-
-        private void ReleaseItem(int itemIndex, Action<TVector>? onRelease)
+        public void ReleaseItem(int itemIndex)
         {
             using var guard = operationGuard.Enter(OperationKind.Release);
-            data.ReleaseItem(itemIndex, onRelease);
+            data.ReleaseItem(itemIndex, null);
         }
 
         public void ReleaseItems(List<int> indexes)
         {
-            Parallel.For(0, indexes.Count, (i) =>
-            {
-                ReleaseItem(indexes[i]);
-            });
+            ArgumentNullException.ThrowIfNull(indexes);
+            ReleaseItems(CollectionsMarshal.AsSpan(indexes));
         }
 
         public void ReleaseItems(ReadOnlySpan<int> indexes, Action<TVector>? onRelease = null)
         {
-            ForEachIndex(indexes, id => ReleaseItem(id, onRelease));
+            using var guard = operationGuard.Enter(OperationKind.Batch);
+            ForEachIndex(indexes, id => data.ReleaseItem(id, onRelease));
         }
 
         private static unsafe void ForEachIndex(ReadOnlySpan<int> indexes, Action<int> action)
@@ -154,8 +172,6 @@ namespace HNSWIndex
         /// </summary>
         public List<KNNResult<TVector, TDistance>> KnnQuery(TVector query, int k, Func<TVector, bool>? filterFnc = null, int layer = 0)
         {
-            if (data.Count <= 0 || k < 1) return new List<KNNResult<TVector, TDistance>>();
-
             using var guard = operationGuard.Enter(OperationKind.Search);
             return ToResults(FindNearest(query, k, filterFnc, layer));
         }
@@ -165,11 +181,10 @@ namespace HNSWIndex
         /// </summary>
         public int KnnQuery(TVector query, Span<int> ids, Span<TDistance> distances = default, Func<TVector, bool>? filterFnc = null, int layer = 0)
         {
+            using var guard = operationGuard.Enter(OperationKind.Search);
             if (!distances.IsEmpty && distances.Length < ids.Length)
                 throw new ArgumentException("Expected space for a distance per ID.", nameof(distances));
-            if (data.Count <= 0 || ids.IsEmpty) return 0;
 
-            using var guard = operationGuard.Enter(OperationKind.Search);
             var neighbors = FindNearest(query, ids.Length, filterFnc, layer);
             for (int i = 0; i < neighbors.Length; i++)
             {
@@ -181,6 +196,8 @@ namespace HNSWIndex
 
         private ReadOnlySpan<NodeDistance<TDistance>> FindNearest(TVector query, int k, Func<TVector, bool>? filterFnc, int layer)
         {
+            if (data.Count <= 0 || k < 1) return [];
+
             Func<int, bool>? indexFilter = filterFnc is null ? null : id => filterFnc(data.Items[id]);
             var neighborsAmount = Math.Min(data.Count, Math.Max(parameters.MinNN, k));
             var ep = navigator.FindEntryPointQuery(layer, query);
@@ -194,10 +211,11 @@ namespace HNSWIndex
         /// </summary>
         public List<KNNResult<TVector, TDistance>>[] BatchKnnQuery(IList<TVector> queries, int k, Func<TVector, bool>? filterFnc = null, int layer = 0)
         {
+            using var guard = operationGuard.Enter(OperationKind.Batch);
             var result = new List<KNNResult<TVector, TDistance>>[queries.Count];
             Parallel.For(0, queries.Count, (i) =>
             {
-                result[i] = KnnQuery(queries[i], k, filterFnc, layer);
+                result[i] = ToResults(FindNearest(queries[i], k, filterFnc, layer));
             });
             return result;
         }
@@ -209,9 +227,14 @@ namespace HNSWIndex
         /// </summary>
         public List<KNNResult<TVector, TDistance>> RangeQuery(TVector query, TDistance range, Func<TVector, bool>? filterFnc = null, int layer = 0)
         {
-            if (data.Count <= 0) return new List<KNNResult<TVector, TDistance>>();
-
             using var guard = operationGuard.Enter(OperationKind.Search);
+            return ToResults(FindInRange(query, range, filterFnc, layer));
+        }
+
+        private ReadOnlySpan<NodeDistance<TDistance>> FindInRange(TVector query, TDistance range, Func<TVector, bool>? filterFnc, int layer)
+        {
+            if (data.Count <= 0) return [];
+
             Func<int, bool> indexFilter = _ => true;
             if (filterFnc is not null)
                 indexFilter = (index) => filterFnc(data.Items[index]);
@@ -220,7 +243,7 @@ namespace HNSWIndex
             int breadth = Math.Clamp(parameters.MinNN, 1, data.Count);
             var candidates = navigator.SearchLayerRange(ep.Id, layer, range, query, breadth, indexFilter);
             candidates.Sort(new DistanceComparer<TDistance>());
-            return ToResults(candidates);
+            return candidates;
         }
 
         /// <summary>
@@ -228,10 +251,11 @@ namespace HNSWIndex
         /// </summary>
         public List<KNNResult<TVector, TDistance>>[] BatchRangeQuery(IList<TVector> queries, TDistance range, Func<TVector, bool>? filterFnc = null, int layer = 0)
         {
+            using var guard = operationGuard.Enter(OperationKind.Batch);
             var result = new List<KNNResult<TVector, TDistance>>[queries.Count];
             Parallel.For(0, queries.Count, (i) =>
             {
-                result[i] = RangeQuery(queries[i], range, filterFnc, layer);
+                result[i] = ToResults(FindInRange(queries[i], range, filterFnc, layer));
             });
             return result;
         }
@@ -241,10 +265,10 @@ namespace HNSWIndex
         /// </summary>
         public List<KNNResult<TVector, TDistance>>[] MultiLayerKnnQuery(TVector query, int k, int maxLayer = int.MaxValue, int minLayer = 0)
         {
+            using var guard = operationGuard.Enter(OperationKind.Search);
             // TODO: Add checks for invalid max and min layer
             if (data.Count <= 0 || k < 1) return [];
 
-            using var guard = operationGuard.Enter(OperationKind.Search);
             var ep = data.EntryPoint.MaxLayer >= maxLayer ? navigator.FindEntryPointQuery(maxLayer, query) : data.EntryPoint;
             var result = new List<KNNResult<TVector, TDistance>>[Math.Min(ep.MaxLayer, maxLayer) + 1];
             for (int layer = Math.Min(ep.MaxLayer, maxLayer); layer >= minLayer; layer--)
@@ -261,6 +285,7 @@ namespace HNSWIndex
         /// </summary>
         public HNSWInfo GetInfo()
         {
+            using var guard = operationGuard.Enter(OperationKind.Search);
             var activeNodes = data.ActiveIds.Select(id => data.Nodes[id]).ToArray();
             return new HNSWInfo(activeNodes, data.GetTopLayer(), parameters.AllowRemovals);
         }
@@ -271,6 +296,7 @@ namespace HNSWIndex
         /// </summary>
         public int[] GetConnectedComponentCounts()
         {
+            using var guard = operationGuard.Enter(OperationKind.Search);
             return navigator.GetConnectedComponentCounts();
         }
 
@@ -304,6 +330,7 @@ namespace HNSWIndex
         /// </summary>
         public List<TVector> Items()
         {
+            using var guard = operationGuard.Enter(OperationKind.Search);
             return data.ActiveIds.Select(id => data.Items[id]).ToList();
         }
 
@@ -312,6 +339,7 @@ namespace HNSWIndex
         /// </summary>
         public List<int> Ids()
         {
+            using var guard = operationGuard.Enter(OperationKind.Search);
             return data.ActiveIds.ToList();
         }
 
