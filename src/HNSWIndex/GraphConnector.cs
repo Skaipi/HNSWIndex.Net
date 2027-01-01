@@ -53,9 +53,11 @@ namespace HNSWIndex
 
             for (int layer = item.MaxLayer; layer >= 0; layer--)
             {
-                using var lockToken = data.GraphLocker.LockNodeNeighborhood(item, layer);
+                // Once marked for removal, the node cannot become a replacement entry point.
+                bool replaceEntryPoint = item.Id == data.EntryPointId;
+                using var lockToken = data.GraphLocker.LockNodeNeighborhood(item, layer, includeOutgoing: replaceEntryPoint);
 
-                if (item.Id == data.EntryPointId)
+                if (replaceEntryPoint)
                 {
                     lock (data.entryPointLock)
                     {

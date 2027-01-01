@@ -23,17 +23,17 @@ namespace HNSWIndex
         }
 
         /// <summary>
-        /// Acquire regional lock around node at specific layer
+        /// Acquire regional lock around node at specific layer.
+        /// Entry point requires also its out edges lock.
         /// </summary>
-        public IDisposable LockNodeNeighborhood(Node node, int layer)
+        public IDisposable LockNodeNeighborhood(Node node, int layer, bool includeOutgoing)
         {
             while (true)
             {
                 // Get snapshot
-                var s0 = GetNeighborhoodSnapshot(node, layer);
+                var s0 = GetNeighborhoodSnapshot(node, layer, includeOutgoing);
 
-                // Mark neighborhood as busy
-                // Adjacency of s0 cannot be modified after this
+                // Reserve the nodes whose outgoing edges must remain stable.
                 lock (bitmapLock)
                 {
                     while (!AllFreeLock(s0)) Monitor.Wait(bitmapLock);
@@ -41,7 +41,7 @@ namespace HNSWIndex
                 }
 
                 // Take second version to validate neighborhood.
-                var s1 = GetNeighborhoodSnapshot(node, layer);
+                var s1 = GetNeighborhoodSnapshot(node, layer, includeOutgoing);
 
                 var extras = Except(s1, s0);
                 var removed = Except(s0, s1);
@@ -71,19 +71,15 @@ namespace HNSWIndex
         /// Copy adjacency under the same locks as the writers. Never hold the
         /// bitmap lock while acquiring a node lock.
         /// </summary>
-        private static int[] GetNeighborhoodSnapshot(Node node, int layer)
+        private static int[] GetNeighborhoodSnapshot(Node node, int layer, bool includeOutgoing)
         {
-            lock (node.OutEdgesLock)
-            lock (node.InEdgesLock)
+            if (!includeOutgoing)
             {
-                var outs = node.OutEdges[layer].AsSpan();
-                var ins = node.InEdges[layer].AsSpan();
-                var result = new int[1 + outs.Length + ins.Length];
-                result[0] = node.Id;
-                outs.CopyTo(result.AsSpan(1));
-                ins.CopyTo(result.AsSpan(1 + outs.Length));
-                return result;
+                lock (node.InEdgesLock) return [node.Id, .. node.InEdges[layer].AsSpan()];
             }
+
+            lock (node.OutEdgesLock) lock (node.InEdgesLock)
+                return [node.Id, .. node.OutEdges[layer].AsSpan(), .. node.InEdges[layer].AsSpan()];
         }
 
         /// <summary>
