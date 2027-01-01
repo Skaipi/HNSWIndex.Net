@@ -80,7 +80,8 @@ namespace HNSWIndex
         {
             int maxEdges = data.MaxEdges(layer);
             var affectedNodes = removedNode.InEdges[layer].AsSpan();
-            var searchCandidates = navigator.SearchLayer(removedNode.Id, layer, parameters.RemoveMaxCandidates, data.Items[removedNode.Id], id => id != removedNode.Id);
+            var candidates = navigator.SearchLayer(removedNode.Id, layer, parameters.RemoveMaxCandidates, data.Items[removedNode.Id], id => id != removedNode.Id);
+            var searchCandidates = Optimizer.SelectRepairCandidates(candidates, layer);
             var candidateDistances = ArrayPool<NodeDistance<TDistance>>.Shared.Rent(searchCandidates.Length + maxEdges);
             try
             {

@@ -30,6 +30,35 @@ internal sealed class GraphOptimizer<TVector, TDistance> where TDistance : struc
     internal bool ShouldRepairNode(int nodeId) => removalBatch?.Contains(nodeId) != true;
 
     /// <summary>
+    /// Avoid building links to nodes in the same removal batch. Keep the full
+    /// search result if the survivors might all be the source and its old neighbors.
+    /// </summary>
+    internal ReadOnlySpan<NodeDistance<TDistance>> SelectRepairCandidates(Span<NodeDistance<TDistance>> candidates, int layer)
+    {
+        if (removalBatch is null) return candidates;
+
+        int maxEdges = data.MaxEdges(layer);
+        if (candidates.Length <= maxEdges) return candidates;
+
+        // After detaching one edge, a source has at most maxEdges - 1 neighbors.
+        int survivors = 0;
+        foreach (var candidate in candidates)
+        {
+            if (removalBatch.Contains(candidate.Id)) continue;
+            if (++survivors > maxEdges) break;
+        }
+        if (survivors <= maxEdges) return candidates;
+
+        int count = 0;
+        foreach (var candidate in candidates)
+        {
+            if (removalBatch.Contains(candidate.Id)) continue;
+            candidates[count++] = candidate;
+        }
+        return candidates[..count];
+    }
+
+    /// <summary>
     /// A full, pruned list is ordered by distance. A candidate strictly beyond
     /// its last neighbor cannot displace any of the selected neighbors.
     /// </summary>
